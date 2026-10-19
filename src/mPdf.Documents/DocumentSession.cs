@@ -813,7 +813,7 @@ public sealed class DocumentSession : IDisposable
         SweepOrphanDirectories(root, "undo-*", maxAge);
 
     /// Varredura de PDFs temporários ÓRFÃOS de imagens convertidas (Task 2, Plano 7, fix Important 1
-    /// pós-revisão) — cada abertura de imagem (`MainViewModel.OpenImageAsNewDocument`) grava um PDF em
+    /// pós-revisão) — cada abertura de imagem (`MainViewModel.OpenConvertedAsNewDocument`) grava um PDF em
     /// `%TEMP%\mPDF\open-<guid>\`; se o usuário nunca dá "Salvar como" (ou o app crasha/fecha antes),
     /// esse PDF fica pra trás pra sempre — mesmo problema, mesma solução, do spill de undo/redo acima.
     /// Chamada 1x na inicialização do app (`MainWindow` ctor, MESMO call site/mesmo try/catch do sweep

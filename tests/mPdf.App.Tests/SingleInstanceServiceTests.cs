@@ -81,6 +81,38 @@ public class SingleInstanceServiceTests
         Assert.Equal(path, received);
     }
 
+    /// Abrir imagens e textos, Task 6 (2026-10-17): numa seleção MÚLTIPLA o Explorer chama o verbo "Converter em PDF
+    /// com mPDF" uma vez POR ARQUIVO — N processos secundários quase simultâneos. O servidor tem 1 instância de pipe por
+    /// vez (recriada a cada conexão); quem chega enquanto ela está ocupada/recriando espera no `Connect(2000)`. Nenhum
+    /// caminho pode se perder. 15 = o máximo que o Explorer passa a um verbo sem MultiSelectModel (ver mpdf.iss).
+    [Fact]
+    public void TryAcquire_VariasSecundariasSimultaneas_TodosOsCaminhosChegam()
+    {
+        var (mutexName, pipeName) = NewNames();
+        using var first = new SingleInstanceService(mutexName, pipeName);
+        var recebidos = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        using var todos = new CountdownEvent(15);
+        first.PathReceived += p => { recebidos.Enqueue(p); todos.Signal(); };
+        Assert.True(first.TryAcquire(null));
+
+        var caminhos = Enumerable.Range(1, 15).Select(i => $@"C:\Seleção\arquivo {i:00}.jpg").ToArray();
+        var resultados = new bool?[caminhos.Length];
+        using var largada = new ManualResetEventSlim(false);
+        var threads = caminhos.Select((c, i) => new Thread(() =>
+        {
+            largada.Wait();
+            using var sec = new SingleInstanceService(mutexName, pipeName);
+            resultados[i] = sec.TryAcquire(c);
+        })).ToArray();
+        foreach (var t in threads) t.Start();
+        largada.Set(); // todas de uma vez
+        foreach (var t in threads) Assert.True(t.Join(TimeSpan.FromSeconds(30)), "secundária travou");
+
+        Assert.All(resultados, r => Assert.False(r)); // todas viram secundárias (o mutex é da 1ª)
+        Assert.True(todos.Wait(TimeSpan.FromSeconds(10)), $"só {recebidos.Count} de 15 caminhos chegaram");
+        Assert.Equal(caminhos.OrderBy(x => x), recebidos.OrderBy(x => x));
+    }
+
     [Fact] // sem caminho pra encaminhar (2ª instância sem args) — nenhum evento espúrio na primária
     public void TryAcquire_SecondInstance_NullPathToForward_NoEventFired()
     {

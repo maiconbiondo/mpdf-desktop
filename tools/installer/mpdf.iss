@@ -123,6 +123,10 @@ Name: "previewhandler"; Description: "Pré-visualizar PDFs no painel de visualiz
 ; "Impressao avancada (mPDF)" no menu de botao direito de qualquer .pdf. Marcada por padrao,
 ; desmarcavel. Ver bloco [Registry] abaixo (SystemFileAssociations\.pdf\shell).
 Name: "contextprint"; Description: "Adicionar ""Imprimir com mPDF"" ao menu do botão direito em arquivos PDF"; GroupDescription: "Integração com o Windows:"
+; Abrir imagens e textos (Task 6, plano 2026-10-17): verbo classico "Converter em PDF com mPDF" no menu do
+; botao direito das imagens e textos que o mPDF converte (ver bloco [Registry] "converterpdf" abaixo). Marcada
+; por padrao, desmarcavel. NAO torna o mPDF padrao nem o poe em "Abrir com" desses tipos.
+Name: "converterpdf"; Description: "Adicionar ""Converter em PDF com mPDF"" ao menu do botão direito em imagens e textos"; GroupDescription: "Integração com o Windows:"
 
 [Files]
 ; Publicacao self-contained completa (mPdf.App.exe + runtime .NET + pdfium.dll nativo).
@@ -217,6 +221,67 @@ Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\mPDFImpr
 Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\mPDFImprimirAvancado"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Impressão avançada (mPDF)"; Flags: uninsdeletekey; Tasks: contextprint
 Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\mPDFImprimirAvancado"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#MyAppExeName},0"; Tasks: contextprint
 Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\mPDFImprimirAvancado\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" /printadv ""%1"""; Tasks: contextprint
+
+; ---------------------------------------------------------------------------
+; Abrir imagens e textos (Task 6, plano 2026-10-17; task "converterpdf"): verbo classico "Converter em PDF com
+; mPDF" sob SystemFileAssociations\.<ext>\shell - vale para todo arquivo daquela extensao, independente do app
+; padrao (mesma logica do "contextprint" acima). O comando so passa o arquivo ("%1"): o app classifica pela
+; extensao (ImportacaoDeArquivos, a MESMA tabela de Abrir/Arrastar/Juntar) e abre o PDF convertido numa aba nova,
+; limpa; o original nunca e tocado. A lista de extensoes abaixo e guardada por InstaladorConverterPdfTests, que a
+; deriva de ImportacaoDeArquivos.ExtensoesConvertiveis - tipo novo no classificador sem verbo aqui = teste vermelho.
+; NAO escreve nada em Software\Classes\.<ext> (nem OpenWithProgids, nem ProgID): nao vira padrao nem "Abrir com".
+; .jpg/.jpeg/.png: nao havia nenhum verbo do mPDF para eles antes (so a conversao ao abrir pelo app) - entram aqui.
+; Varios arquivos selecionados: o Explorer chama o verbo uma vez por arquivo (um processo por arquivo); a instancia
+; unica (mutex + pipe) encaminha cada um a janela ja aberta, que abre todos como abas. MultiSelectModel fica no
+; padrao do Windows de proposito (o verbo some com mais de 15 itens selecionados): "Player" tiraria o limite e
+; deixaria o Explorer lancar dezenas de processos de uma vez. uninsdeletekey SO na chave raiz de cada verbo.
+; Menu NOVO do Windows 11 (MSIX sparse, tools/msix): continua so para .pdf; nestes tipos o verbo aparece em
+; "Mostrar mais opcoes" (menu classico).
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\mPDFConverter"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Converter em PDF com mPDF"; Flags: uninsdeletekey; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\mPDFConverter"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#MyAppExeName},0"; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\mPDFConverter\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\mPDFConverter"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Converter em PDF com mPDF"; Flags: uninsdeletekey; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\mPDFConverter"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#MyAppExeName},0"; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\mPDFConverter\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\mPDFConverter"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Converter em PDF com mPDF"; Flags: uninsdeletekey; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\mPDFConverter"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#MyAppExeName},0"; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\mPDFConverter\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\mPDFConverter"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Converter em PDF com mPDF"; Flags: uninsdeletekey; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\mPDFConverter"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#MyAppExeName},0"; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\mPDFConverter\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\mPDFConverter"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Converter em PDF com mPDF"; Flags: uninsdeletekey; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\mPDFConverter"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#MyAppExeName},0"; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\mPDFConverter\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\mPDFConverter"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Converter em PDF com mPDF"; Flags: uninsdeletekey; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\mPDFConverter"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#MyAppExeName},0"; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\mPDFConverter\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\mPDFConverter"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Converter em PDF com mPDF"; Flags: uninsdeletekey; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\mPDFConverter"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#MyAppExeName},0"; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\mPDFConverter\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\mPDFConverter"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Converter em PDF com mPDF"; Flags: uninsdeletekey; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\mPDFConverter"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#MyAppExeName},0"; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\mPDFConverter\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\mPDFConverter"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Converter em PDF com mPDF"; Flags: uninsdeletekey; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\mPDFConverter"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#MyAppExeName},0"; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\mPDFConverter\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\mPDFConverter"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Converter em PDF com mPDF"; Flags: uninsdeletekey; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\mPDFConverter"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#MyAppExeName},0"; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\mPDFConverter\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.svg\shell\mPDFConverter"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Converter em PDF com mPDF"; Flags: uninsdeletekey; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.svg\shell\mPDFConverter"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#MyAppExeName},0"; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.svg\shell\mPDFConverter\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.svgz\shell\mPDFConverter"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Converter em PDF com mPDF"; Flags: uninsdeletekey; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.svgz\shell\mPDFConverter"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#MyAppExeName},0"; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.svgz\shell\mPDFConverter\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.txt\shell\mPDFConverter"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Converter em PDF com mPDF"; Flags: uninsdeletekey; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.txt\shell\mPDFConverter"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#MyAppExeName},0"; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.txt\shell\mPDFConverter\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.csv\shell\mPDFConverter"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Converter em PDF com mPDF"; Flags: uninsdeletekey; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.csv\shell\mPDFConverter"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#MyAppExeName},0"; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.csv\shell\mPDFConverter\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.rtf\shell\mPDFConverter"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Converter em PDF com mPDF"; Flags: uninsdeletekey; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.rtf\shell\mPDFConverter"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#MyAppExeName},0"; Tasks: converterpdf
+Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.rtf\shell\mPDFConverter\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Tasks: converterpdf
 
 ; A configuracao do usuario (%AppData%\mPDF) NAO e tocada pelo instalador nem pelo
 ; desinstalador - sobrevive a desinstalacoes/atualizacoes (ver docs/rollout.md).

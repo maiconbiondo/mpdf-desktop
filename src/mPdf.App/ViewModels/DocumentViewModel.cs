@@ -459,7 +459,7 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
     {
         get
         {
-            string title = Session.FileName;
+            string title = NomeExibido;
             if (NeedsSaveAs) title += " (não salvo)";
             if (IsDirty) title += " •";
             return title;
@@ -499,7 +499,7 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool isSignedDocument;
 
     /// Task 2 (Plano 7): `true` quando este documento foi aberto a partir de uma imagem CONVERTIDA
-    /// (JPG/PNG -> PDF pela conversão na fronteira, `MainViewModel.OpenImageAsNewDocument`) — o arquivo
+    /// (JPG/PNG -> PDF pela conversão na fronteira, `MainViewModel.OpenConvertedAsNewDocument`) — o arquivo
     /// por trás de `Session.FilePath` é um PDF TEMPORÁRIO em `%TEMP%\mPDF\open-<guid>\`, um caminho que
     /// o usuário NUNCA escolheu. Setter PÚBLICO de propósito (mesmo padrão de `IsSignedDocument` acima):
     /// quem converteu a imagem é quem sabe disso; este VM só guarda o resultado, nunca referencia
@@ -510,13 +510,59 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
     /// `[ObservableProperty]` (fix pós-revisão, rider "visible cue" — deixou de ser uma propriedade
     /// simples): `Title` acima COMPÕE este valor pra mostrar "(não salvo)" na aba — sem a notificação
     /// gerada automaticamente por `[ObservableProperty]`, a aba recém-aberta (`MainViewModel.
-    /// OpenImageAsNewDocument` seta isto DEPOIS que a aba já está visível/vinculada) ficaria com o
+    /// OpenConvertedAsNewDocument` seta isto DEPOIS que a aba já está visível/vinculada) ficaria com o
     /// título ANTIGO até algum evento NÃO RELACIONADO (IsDirty/FilePath) disparar um refresh por
     /// coincidência. `false` (default) preserva o comportamento de TODO documento aberto de um caminho
     /// real de disco — a esmagadora maioria.
     [ObservableProperty] private bool needsSaveAs;
 
-    partial void OnNeedsSaveAsChanged(bool value) => OnPropertyChanged(nameof(Title));
+    partial void OnNeedsSaveAsChanged(bool value)
+    {
+        // Task 5 (plano 2026-10-17): ganhou um caminho de verdade (Salvar como) -> deixa de ser "a conversão de
+        // foto.jpg": nome exibido e sugestão de salvar voltam a vir do arquivo PDF.
+        if (!value) ArquivoDeOrigem = null;
+        OnPropertyChanged(nameof(Title));
+    }
+
+    /// Task 5 (plano 2026-10-17): caminho do arquivo ORIGINAL (foto.jpg, nota.txt, carta.rtf...) quando esta aba é a
+    /// conversão dele (`MainViewModel` abre a conversão como PDF temporário — ver `NeedsSaveAs`). Null num PDF comum
+    /// e depois do primeiro "Salvar como" (ver `OnNeedsSaveAsChanged`). Setado de FORA, por quem converteu (mesmo
+    /// padrão de `NeedsSaveAs`/`IsSignedDocument`). O original NUNCA é gravado: `MainViewModel` recusa salvar por cima
+    /// dele.
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(NomeExibido))]
+    [NotifyPropertyChangedFor(nameof(Title))]
+    [NotifyPropertyChangedFor(nameof(CaminhoSugeridoParaSalvar))]
+    private string? arquivoDeOrigem;
+
+    /// Revisão final M9: pasta `%TEMP%\mPDF\open-<guid>` do PDF temporário desta aba convertida (setada por quem
+    /// converteu, como `ArquivoDeOrigem`). Apagada no `Dispose` (depois da sessão) e pelo `MainViewModel` logo após um
+    /// Salvar como bem-sucedido (que zera esta propriedade). Null num PDF comum.
+    public string? PastaTemporariaDeConversao { get; set; }
+
+    /// Revisão final M12: liga o indicador "Convertendo para PDF…" da janela enquanto o organizador converte um
+    /// arquivo no Inserir (setado pela `MainViewModel` que abriu a aba; null fora dela — testes, preview).
+    public Func<IDisposable>? IndicadorDeConversao { get; set; }
+
+    /// Nome mostrado na aba, na barra de título e na pergunta de fechar: o nome do ORIGINAL numa aba convertida
+    /// ("foto.jpg"), senão o nome do PDF.
+    public string NomeExibido => ArquivoDeOrigem is { } origem ? Path.GetFileName(origem) : Session.FileName;
+
+    /// Sugestão do diálogo "Salvar como": aba convertida -> MESMA pasta e MESMO nome do original com extensão .pdf
+    /// (foto.jpg -> foto.pdf); PDF comum -> o próprio caminho.
+    public string CaminhoSugeridoParaSalvar =>
+        ArquivoDeOrigem is { } origem ? Path.ChangeExtension(origem, ".pdf") : Session.FilePath;
+
+    /// Aviso NÃO bloqueante da conversão (faixa informativa acima do documento) — hoje: imagens/objetos do RTF que
+    /// ficaram de fora do PDF. Null = sem faixa. `FecharAvisoDeConversaoCommand` dispensa.
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(TemAvisoDeConversao))]
+    private string? avisoDeConversao;
+
+    public bool TemAvisoDeConversao => !string.IsNullOrEmpty(AvisoDeConversao);
+
+    [RelayCommand]
+    private void FecharAvisoDeConversao() => AvisoDeConversao = null;
 
     /// Documento assinado -> edição bloqueada (spec ICP-Brasil §5.2 — mesma precondição que
     /// `IPdfEditor.AddAnnotation`/`RemoveAnnotation` já aplicam como defesa em profundidade dentro de
@@ -1075,7 +1121,12 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(Title));
     }
 
-    private void OnSessionFilePathChanged(object? sender, EventArgs e) => OnPropertyChanged(nameof(Title));
+    private void OnSessionFilePathChanged(object? sender, EventArgs e)
+    {
+        OnPropertyChanged(nameof(NomeExibido));
+        OnPropertyChanged(nameof(CaminhoSugeridoParaSalvar));
+        OnPropertyChanged(nameof(Title));
+    }
 
     private void OnSessionNeedsEnvelopeFixChanged(object? sender, EventArgs e) => OnPropertyChanged(nameof(NeedsEnvelopeFix));
 
@@ -2713,7 +2764,9 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
 
     private void OpenOrganizer()
     {
-        Organizer = new OrganizerViewModel(Session, _editor, _notifyError, () => CanEdit, _dialogs, _notifyInfo);
+        Organizer = new OrganizerViewModel(Session, _editor, _notifyError, () => CanEdit, _dialogs, _notifyInfo,
+            avisoNaoBloqueante: aviso => AvisoDeConversao = aviso,
+            indicarConversao: () => IndicadorDeConversao?.Invoke());
         OnPropertyChanged(nameof(Organizer));
     }
 
@@ -3538,7 +3591,7 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
     private async Task Sign()
     {
         // CRÍTICO (fix pós-revisão, achado end-to-end confirmado): um documento TEMP-BACKED (aberto de
-        // uma imagem convertida — `MainViewModel.OpenImageAsNewDocument`) abre LIMPO (`IsDirty=false`,
+        // uma imagem convertida — `MainViewModel.OpenConvertedAsNewDocument`) abre LIMPO (`IsDirty=false`,
         // o temp já bate com o snapshot) — o dirty-check/forced-save logo abaixo NUNCA dispararia pra
         // ele, então SEM esta linha `SignCoreAsync`/`Session.CommitSigned` gravaria a assinatura de
         // volta no MESMO arquivo em `%TEMP%\mPDF\open-<guid>\`, `MarkSaved` limparia `IsDirty` de novo
@@ -4766,6 +4819,9 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
         var thumbnailRenderer = _thumbnailRenderer;
         PendingDisposals.Enqueue(() => session.Dispose());
         PendingDisposals.Enqueue(() => thumbnailRenderer.Dispose());
+        // revisão M9: o PDF temporário de uma aba convertida (nunca salva) some junto com a aba — DEPOIS da sessão
+        if (PastaTemporariaDeConversao is { } pastaTemp)
+            PendingDisposals.Enqueue(() => ConversaoTemporaria.Apagar(pastaTemp));
 
         // Task 4 (Plano 15): descarta o motor de OCR SÓ se ESTE VM o criou (`_ownsOcrEngine` — um motor
         // INJETADO pertence a quem o injetou). `TesseractOcrEngine` segura recursos nativos (Leptonica/

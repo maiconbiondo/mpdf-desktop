@@ -292,7 +292,7 @@ public class MainViewModelTests : IDisposable
     }
 
     // ---- Task 2 (Plano 7): Abrir imagem (.jpg/.jpeg/.png) -> converte e abre como documento novo NÃO
-    // -SALVO, título "nome (convertido).pdf". FakePdfEditor (não sniffa de verdade) -> o conteúdo do
+    // -SALVO, título = nome do original (Task 5). FakePdfEditor (não sniffa de verdade) -> o conteúdo do
     // arquivo escrito aqui é irrelevante, só a EXTENSÃO decide se OpenPath entra no ramo de imagem.
 
     private string WriteTempImageFile(string fileName)
@@ -317,8 +317,43 @@ public class MainViewModelTests : IDisposable
         var doc = vm.Documents[0];
         Assert.Same(doc, vm.SelectedDocument);
         Assert.True(doc.NeedsSaveAs);
-        Assert.Equal("foto (convertido).pdf", doc.Session.FileName);
+        Assert.Equal("foto.pdf", doc.Session.FileName); // Task 5: PDF temp com o nome do original
+        Assert.Equal("foto.jpg (não salvo)", doc.Title);   // aba mostra o ORIGINAL
         Assert.False(doc.IsDirty); // recém-escrito no temp -- OpenAsync considera "salvo" ali (ver relatório)
+    }
+
+    // Abrir imagens (Task 1): TIFF de 2 quadros REAL (encoder do WPF) -> o App decodifica e entrega o LOTE
+    // de 2 páginas ao motor (ImagesToPdf); a aba abre como a de JPG/PNG (NeedsSaveAs).
+    private string WriteTempTiff(string fileName, int frames)
+    {
+        Directory.CreateDirectory(_dir);
+        var enc = new System.Windows.Media.Imaging.TiffBitmapEncoder();
+        for (int f = 0; f < frames; f++)
+        {
+            var px = new byte[8 * 8 * 3];
+            Array.Fill(px, (byte)(f * 80));
+            enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(System.Windows.Media.Imaging.BitmapSource.Create(
+                8, 8, 96, 96, System.Windows.Media.PixelFormats.Bgr24, null, px, 24)));
+        }
+        var path = Path.Combine(_dir, fileName);
+        using (var fs = File.Create(path)) enc.Save(fs);
+        return path;
+    }
+
+    [Fact]
+    public async Task OpenPath_Tiff_ConverteLoteEAbreComoNaoSalvo()
+    {
+        var tifPath = WriteTempTiff("scan.tif", 2);
+        var fake = new FakePdfEditor { ImageToPdfResult = Fixtures.A4() };
+        var vm = VmFull(editor: fake);
+
+        await vm.OpenPath(tifPath);
+
+        Assert.Equal(2, Assert.Single(fake.ImagesToPdfInputs).Count);
+        Assert.Equal(0, fake.ImageToPdfCallCount);
+        var doc = Assert.Single(vm.Documents);
+        Assert.True(doc.NeedsSaveAs);
+        Assert.Equal("scan.pdf", doc.Session.FileName);
     }
 
     [Fact] // .pdf continua o fluxo normal -- NENHUMA chamada a ImageToPdf, NeedsSaveAs fica false
@@ -391,7 +426,7 @@ public class MainViewModelTests : IDisposable
         Assert.Equal(1, doc.Session.Renderer.PageCount);
         Assert.True(doc.NeedsSaveAs);
         Assert.False(doc.IsDirty);
-        Assert.Equal("fixture-foto (convertido).pdf", doc.Session.FileName);
+        Assert.Equal("fixture-foto.pdf", doc.Session.FileName);
     }
 
     // ---- Task 3 (Plano 3a): SaveCommand ------------------------------------------------------------
@@ -600,7 +635,7 @@ public class MainViewModelTests : IDisposable
         Assert.True(File.Exists(target));
         Assert.Equal(Fixtures.ThirtyPages(), File.ReadAllBytes(target));
         Assert.False(doc.NeedsSaveAs); // ganhou um "lar" definitivo -- próximo Save já pode gravar direto
-        Assert.Equal(Fixtures.A4(), File.ReadAllBytes(tempPath)); // temp NUNCA reescrito (continua a conversão original, 1 página)
+        Assert.False(File.Exists(tempPath)); // revisão M9: o temp (nunca reescrito: gravou no destino escolhido) some após o Salvar como
     }
 
     [Fact] // diálogo de "Salvar como" CANCELADO durante o Save desviado -> documento continua sujo, temp intocado
@@ -631,7 +666,7 @@ public class MainViewModelTests : IDisposable
         Assert.Empty(vm.Documents);
         Assert.True(File.Exists(target));
         Assert.Equal(Fixtures.ThirtyPages(), File.ReadAllBytes(target));
-        Assert.Equal(Fixtures.A4(), File.ReadAllBytes(tempPath)); // temp nunca reescrito
+        Assert.False(File.Exists(tempPath)); // revisão M9: o temp (nunca reescrito) some após o Salvar como
         Assert.Contains(target, vm.RecentFiles);
     }
 
@@ -830,7 +865,7 @@ public class MainViewModelTests : IDisposable
         finally { File.Delete(tmp); }
     }
 
-    [Fact] // MÚLTIPLOS documentos sujos: pára na PRIMEIRA negativa, sem perguntar aos demais
+    [Fact] // MÚLTIPLOS documentos sujos: UMA pergunta só (validação 6b: `ConfirmAll`, que neste fake cai no `Confirm`)
     public async Task ConfirmCloseAll_MultipleDirtyDocuments_StopsAtFirstCancel()
     {
         var confirm = new FakeConfirmCloseService(CloseConfirmation.Cancel);
@@ -841,7 +876,7 @@ public class MainViewModelTests : IDisposable
         vm.Documents[1].Session.Apply(Fixtures.A4());
 
         Assert.False(vm.ConfirmCloseAll());
-        Assert.Equal(1, confirm.CallCount); // parou no primeiro documento sujo, nunca perguntou o segundo
+        Assert.Equal(1, confirm.CallCount); // uma pergunta para os dois (detalhes em FecharVariasAbasTests)
     }
 
     // ---- Task 5 (Plano 3a): modo restrito para documentos assinados + "Editar uma cópia" -----------
@@ -1251,6 +1286,22 @@ public class MainViewModelTests : IDisposable
 
         Assert.Single(fake.ImageToPdfInputs); // conversão chamada SÓ pra imagem, nunca pro pdf
         Assert.Equal(File.ReadAllBytes(imgPath), fake.ImageToPdfInputs[0]);
+    }
+
+    [Fact] // Abrir imagens (Task 1): Juntar com um TIFF de 3 quadros -> as 3 páginas entram (lote no motor), ordem mantida
+    public async Task MergeCommand_ComTiff_InsereTodasAsPaginasDoTiff()
+    {
+        var pdfPath = Path.Combine(Fixtures.Root, "fixture-a4.pdf");
+        var tifPath = WriteTempTiff("lote.tiff", 3);
+        var fake = new FakePdfEditor { ImageToPdfResult = Fixtures.ThirtyPages() };
+        var vm = VmFull(saveResult: null, mergeDialog: new FakeMergeDialogService(new[] { tifPath, pdfPath }), editor: fake);
+
+        await vm.MergeCommand.ExecuteAsync(null);
+
+        Assert.Equal(3, Assert.Single(fake.ImagesToPdfInputs).Count);
+        Assert.Equal(2, fake.LastMergeInputs!.Count);
+        Assert.Equal(Fixtures.ThirtyPages(), fake.LastMergeInputs[0]); // TIFF convertido primeiro
+        Assert.Equal(File.ReadAllBytes(pdfPath), fake.LastMergeInputs[1]);
     }
 
     [Fact] // conversão de uma das imagens FALHA -- Juntar é ATÔMICO: aborta ANTES de MergeDocuments,

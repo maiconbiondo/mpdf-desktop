@@ -485,7 +485,7 @@ public class EditInFlightMatrixTests
         // corrida importar). 300MB garante uma janela de leitura MENSURÁVEL (ms), tempo o bastante pra
         // este teste observar de forma confiável o estado "ainda lendo" — mesmo espírito do cenário REAL
         // do furo (b) no relatório da revisão ("PDF grande/de rede").
-        var sourcePath = Path.Combine(Path.GetTempPath(), $"mpdf-insert-during-read-{Guid.NewGuid():N}.bin");
+        var sourcePath = Path.Combine(Path.GetTempPath(), $"mpdf-insert-during-read-{Guid.NewGuid():N}.pdf");
         File.WriteAllBytes(sourcePath, new byte[300 * 1024 * 1024]);
         // `insertTask` declarado FORA do try — se uma asserção falhar antes de `await insertTask` rodar,
         // o `finally` ainda precisa ESPERAR essa Task terminar (bom-esforço, exceção engolida de

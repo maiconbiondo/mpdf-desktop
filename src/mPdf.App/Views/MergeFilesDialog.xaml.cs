@@ -24,18 +24,19 @@ public partial class MergeFilesDialog : Window
         DataContext = this;
     }
 
+    /// Filtro do "Adicionar arquivos" — o MESMO de Abrir/Inserir (`FileDialogService.FiltroAbrir`).
+    internal static string FiltroArquivos => Services.ImportacaoDeArquivos.FiltroDeAbertura;
+
     private void Add_Click(object sender, RoutedEventArgs e)
     {
-        // Task 2 (Plano 7): filtro aceita imagens (*.jpg/*.jpeg/*.png) além de PDF — cada imagem é
-        // convertida na ENTRADA do Juntar (`MainViewModel.Merge`/`ImageImport.ReadOrConvertToPdf`, motor
-        // intocado); a linha correspondente ganha o sufixo "(imagem)" via `ImageFileLabelConverter`
-        // (ver XAML). Mesmo padrão de 3 grupos do filtro combinado já usado por
-        // `IFileDialogService.PickPdfToOpen`/`FileDialogService`.
+        // Task 2 (Plano 7) + Task 5 (plano 2026-10-17): cada arquivo não-PDF (imagem, SVG, TXT, CSV, RTF) é
+        // convertido na ENTRADA do Juntar (`MainViewModel.Merge`/`ImportacaoDeArquivos.ConvertToPdf`, motor
+        // intocado); a linha correspondente ganha o sufixo do tipo via `ImageFileLabelConverter` (ver XAML).
         var dlg = new OpenFileDialog
         {
             Title = "Adicionar arquivos",
-            Filter = "Documentos PDF e imagens (*.pdf;*.jpg;*.jpeg;*.png)|*.pdf;*.jpg;*.jpeg;*.png|" +
-                     "Documentos PDF (*.pdf)|*.pdf|Imagens (*.jpg;*.jpeg;*.png)|*.jpg;*.jpeg;*.png",
+            // Task 5 (plano 2026-10-17): mesmo filtro do Abrir/Inserir (todos os tipos convertíveis).
+            Filter = FiltroArquivos,
             Multiselect = true,
         };
         if (dlg.ShowDialog() != true) return;

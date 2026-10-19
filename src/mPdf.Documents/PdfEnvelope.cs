@@ -48,6 +48,14 @@ public static class PdfEnvelope
         return true;
     }
 
-    private static bool HasPdfHeader(byte[] bytes) =>
-        bytes.AsSpan(0, Math.Min(bytes.Length, 1024)).IndexOf(Header) >= 0;
+    /// Janela onde o cabeçalho "%PDF-" é procurado: o PDFium aceita lixo antes dele dentro do primeiro KB.
+    public const int JanelaDoCabecalho = 1024;
+
+    /// "%PDF-" em qualquer ponto dos primeiros <see cref="JanelaDoCabecalho"/> bytes. Critério ÚNICO do mPDF para
+    /// "estes bytes são um PDF": o desembrulho do Base64 (`TryUnwrap`, acima) e o App ao abrir um arquivo de extensão desconhecida
+    /// (`ImportacaoDeArquivos.ConteudoEhPdf`, Task 6 do plano 2026-10-17) usam este mesmo método.
+    public static bool TemCabecalhoPdf(ReadOnlySpan<byte> bytes) =>
+        bytes[..Math.Min(bytes.Length, JanelaDoCabecalho)].IndexOf(Header) >= 0;
+
+    private static bool HasPdfHeader(byte[] bytes) => TemCabecalhoPdf(bytes);
 }

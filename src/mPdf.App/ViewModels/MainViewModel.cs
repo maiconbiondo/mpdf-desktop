@@ -103,7 +103,7 @@ public sealed partial class MainViewModel : ObservableObject
     /// (OnSelectedDocumentChanged) e sempre que o Title da aba ATIVA muda (o Title é notificado em
     /// toda mudança de IsDirty/FilePath/NeedsSaveAs — ver OnSelectedDocumentPropertyChanged).
     public string TituloJanela => SelectedDocument is { } doc
-        ? $"{(doc.IsDirty ? "*" : "")}{doc.Session.FileName}{(doc.NeedsSaveAs ? " (não salvo)" : "")} - mPDF {VersaoApp}"
+        ? $"{(doc.IsDirty ? "*" : "")}{doc.NomeExibido}{(doc.NeedsSaveAs ? " (não salvo)" : "")} - mPDF {VersaoApp}"
         : $"mPDF {VersaoApp}";
 
     // Task 8: PrintCommand precisa reavaliar CanExecute (botão/atalho desabilitados sem documento)
@@ -161,7 +161,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void OnSelectedDocumentPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(DocumentViewModel.IsDirty)) SaveCommand.NotifyCanExecuteChanged();
+        if (e.PropertyName is nameof(DocumentViewModel.IsDirty) or nameof(DocumentViewModel.NeedsSaveAs)) SaveCommand.NotifyCanExecuteChanged();
         if (e.PropertyName == nameof(DocumentViewModel.Title)) OnPropertyChanged(nameof(TituloJanela));
         // Task 5 (Plano 3a): IsSignedDocument começa false (checagem em voo, ver doc XML na VM) e vira
         // true um pouco DEPOIS que a aba já está selecionada — sem isto, o botão "Editar uma cópia"
@@ -320,28 +320,60 @@ public sealed partial class MainViewModel : ObservableObject
 
     public async Task OpenPath(string path)
     {
-        // Task 2 (Plano 7): caminho de IMAGEM (.jpg/.jpeg/.png) -> ramo SEPARADO, antes de qualquer
-        // lógica de dedupe/abertura de PDF abaixo (ver OpenImageAsNewDocument). Roteado por AQUI (não um
-        // método público novo) de propósito: os 3 chamadores existentes de OpenPath (OpenFileCommand,
-        // OpenRecentCommand, App.xaml.cs — args-path e forwarding de instância única) precisam do MESMO
-        // comportamento estendido sem precisar saber que imagem é um caso diferente de PDF.
-        if (ImageImport.IsImagePath(path)) { await OpenImageAsNewDocument(path); return; }
+        // Task 2 (Plano 7) + Task 5 (plano 2026-10-17): roteamento pelo classificador ÚNICO
+        // (`ImportacaoDeArquivos.TipoDe`). Imagem/SVG/TXT/CSV/RTF -> ramo SEPARADO, antes de qualquer lógica de
+        // dedupe/abertura de PDF abaixo (ver OpenConvertedAsNewDocument). Roteado por AQUI (não um método público
+        // novo) de propósito: todos os chamadores de OpenPath (OpenFileCommand, OpenRecentCommand, arrastar e soltar,
+        // App.xaml.cs — args-path e forwarding de instância única) ganham o MESMO comportamento sem saber que um
+        // arquivo convertido é um caso diferente de PDF. Tipo não suportado -> mensagem pt-BR, sem ler o arquivo.
+        switch (ImportacaoDeArquivos.TipoDe(path))
+        {
+            case TipoDeArquivo.Pdf:
+                await AbrirPdfAsync(path, caminhoRecente: path);
+                return;
+            case TipoDeArquivo.NaoSuportado:
+                // Task 6 (plano 2026-10-17): extensão desconhecida (PDF salvo como ".dat", sem extensão, ".pdf.part"...)
+                // mas CONTEÚDO de PDF ("%PDF-" no 1º KB, mesmo critério do Base64) -> abre como PDF comum, com o
+                // próprio caminho. Só lê 1 KB, fora da UI (o classificador — revisão M12 — é o mesmo do Juntar/Inserir).
+                // Revisão M14: inexistente (recente apagado) -> "não foi encontrado" ANTES de qualquer leitura.
+                var (existe, tipo) = await Task.Run(() =>
+                    File.Exists(path) ? (true, ImportacaoDeArquivos.TipoComConteudo(path)) : (false, TipoDeArquivo.NaoSuportado));
+                if (tipo == TipoDeArquivo.Pdf)
+                {
+                    await AbrirPdfAsync(path, caminhoRecente: path);
+                    return;
+                }
+                RemoverDosRecentes(path);
+                _notifyError(PrefixoErroAbrir + (existe
+                    ? ImportacaoDeArquivos.MensagemNaoSuportado(path)
+                    : $"'{Path.GetFileName(path)}' não foi encontrado."));
+                return;
+            default:
+                await OpenConvertedAsNewDocument(path);
+                return;
+        }
+    }
 
+    /// Abre um PDF de disco numa aba (ou só seleciona a aba, se já aberto). `caminhoRecente`: o que entra na lista
+    /// de recentes (o próprio PDF; numa conversão, o arquivo ORIGINAL — o PDF temporário nunca vai para os recentes).
+    /// Devolve a aba (nova ou já existente) ou null se a abertura falhou (já notificada) ou já estava em voo.
+    private async Task<DocumentViewModel?> AbrirPdfAsync(string path, string caminhoRecente)
+    {
         // Dedupe (Task 7): mesmo caminho completo já aberto numa aba -> só seleciona, sem duplicar.
         // ANTES de tocar no arquivo (nem File.Exists) — se já está aberto, a leitura é desnecessária.
         if (Documents.FirstOrDefault(d => string.Equals(d.Session.FilePath, path, StringComparison.OrdinalIgnoreCase)) is { } existing)
         {
             SelectedDocument = existing;
-            return;
+            return existing;
         }
 
         // Guarda de reentrância: se este caminho já está em voo (outra chamada de OpenPath ainda não
         // terminou), esta chamada não faz nada — a 1ª que terminar é quem adiciona a aba; o dedupe
         // acima cobre chamadas SEQUENCIAIS (aba já existe), este Add cobre as CONCORRENTES (aba ainda
         // não existe, mas já tem uma abertura andando).
-        if (!_opening.Add(path)) return;
+        if (!_opening.Add(path)) return null;
 
-        IsOpening = true;
+        AtualizarIndicadorAbrindo();
         try
         {
             // Task 1 (Plano 5): teto de bytes no undo -- lê os ceilings da MESMA AppConfig já usada pro
@@ -434,24 +466,21 @@ public sealed partial class MainViewModel : ObservableObject
             // Task 2 (Plano 3c): semeia o cache de campos JÁ CALCULADO acima — ver doc XML de
             // DocumentViewModel.SeedFormFieldsCache (Obs 17).
             doc.SeedFormFieldsCache(isXfaForm, formFields);
+            // revisão M12: conversões feitas DENTRO da aba (Inserir no organizador) acendem o mesmo indicador da janela
+            doc.IndicadorDeConversao = IniciarIndicadorDeConversao;
             Documents.Add(doc);
             SelectedDocument = doc;
-            _recent.Add(path);
+            _recent.Add(caminhoRecente);
             OnPropertyChanged(nameof(RecentFiles));
+            return doc;
         }
         catch (Exception ex)
         {
             // Recente que aponta pra um arquivo que não abre mais (movido/apagado) sai da lista —
             // continuar oferecendo um caminho morto no menu só gera outro erro na próxima tentativa.
-            // Isolado no seu próprio try/catch: um recentes.json travado/corrompido durante a limpeza
-            // não pode engolir a notificação do erro ORIGINAL que trouxe o usuário até aqui.
-            try
-            {
-                _recent.Remove(path);
-                OnPropertyChanged(nameof(RecentFiles));
-            }
-            catch (Exception) { /* limpeza de recentes é best-effort; a notificação abaixo é o que importa */ }
+            RemoverDosRecentes(caminhoRecente);
             _notifyError(PrefixoErroAbrir + ex.Message);
+            return null;
         }
         finally
         {
@@ -459,8 +488,73 @@ public sealed partial class MainViewModel : ObservableObject
             // guarda de reentrância acima, várias aberturas de caminhos DIFERENTES podem estar
             // concorrentes; o indicador só deve sumir quando a ÚLTIMA delas terminar.
             _opening.Remove(path);
-            IsOpening = _opening.Count > 0;
+            AtualizarIndicadorAbrindo();
         }
+    }
+
+    /// Isolado no seu próprio try/catch: um recentes.json travado/corrompido durante a limpeza não pode engolir a
+    /// notificação do erro ORIGINAL que trouxe o usuário até aqui.
+    private void RemoverDosRecentes(string path)
+    {
+        try
+        {
+            _recent.Remove(path);
+            OnPropertyChanged(nameof(RecentFiles));
+        }
+        catch (Exception) { /* limpeza de recentes é best-effort; a notificação de erro é o que importa */ }
+    }
+
+    /// Conversões em voo (Task 5, plano 2026-10-17) — somadas às aberturas de PDF em `_opening` para o indicador.
+    private int _conversoesEmVoo;
+
+    /// Revisão M12: liga o "Convertendo para PDF…" da barra de status até o `Dispose` do devolvido (uma vez só). Usado
+    /// pelas abas (Inserir de um arquivo convertível). Chamar na thread da UI.
+    internal IDisposable IniciarIndicadorDeConversao()
+    {
+        _conversoesEmVoo++;
+        AtualizarIndicadorAbrindo();
+        return new FimDoIndicador(this);
+    }
+
+    private sealed class FimDoIndicador(MainViewModel vm) : IDisposable
+    {
+        private bool _feito;
+        public void Dispose()
+        {
+            if (_feito) return;
+            _feito = true;
+            vm._conversoesEmVoo--;
+            vm.AtualizarIndicadorAbrindo();
+        }
+    }
+
+    /// IsOpening = ainda há alguma abertura OU conversão em voo (não necessariamente a que acabou de terminar).
+    private void AtualizarIndicadorAbrindo()
+    {
+        IsOpening = _opening.Count > 0 || _conversoesEmVoo > 0;
+        OnPropertyChanged(nameof(TextoAbrindo));
+    }
+
+    /// Texto do indicador da barra de status (reaproveita o estado "abrindo"): "Convertendo para PDF…" enquanto
+    /// houver uma conversão em voo, senão "Abrindo documento…".
+    public string TextoAbrindo => _conversoesEmVoo > 0 ? "Convertendo para PDF…" : "Abrindo documento…";
+
+    /// Task 5 (plano 2026-10-17): arrastar e soltar (tela de boas-vindas e área do documento) — abre TODOS os
+    /// arquivos suportados, na ordem em que vieram (cada um pelo mesmo `OpenPath`: PDF numa aba, os demais
+    /// convertidos), e avisa UMA vez, em pt-BR, quais foram ignorados por não serem de um tipo suportado.
+    public async Task AbrirArrastadosAsync(IReadOnlyList<string> caminhos)
+    {
+        var ignorados = new List<string>();
+        foreach (var caminho in caminhos)
+        {
+            // Extensão desconhecida com conteúdo de PDF também abre (Task 6) — `OpenPath` decide; aqui só não entra
+            // no aviso dos ignorados.
+            if (ImportacaoDeArquivos.EhSuportado(caminho)
+                || await Task.Run(() => ImportacaoDeArquivos.TipoComConteudo(caminho)) == TipoDeArquivo.Pdf)
+                await OpenPath(caminho);
+            else ignorados.Add(caminho);
+        }
+        if (ignorados.Count > 0) _notifyError(ImportacaoDeArquivos.MensagemNaoSuportados(ignorados));
     }
 
     /// v2.13.0: executa um comando vindo de fora (linha de comando `/assinar` na 1ª instância, ou linha
@@ -508,68 +602,80 @@ public sealed partial class MainViewModel : ObservableObject
     [RelayCommand]
     private async Task OpenRecent(string path) => await OpenPath(path);
 
-    // ---- Task 2 (Plano 7): "Abrir" com uma IMAGEM (.jpg/.jpeg/.png) ----------------------------------
+    // ---- Task 2 (Plano 7) + Task 5 (plano 2026-10-17): "Abrir" um arquivo CONVERTÍVEL ------------------
+    // (imagem, SVG, TXT, CSV, RTF — `ImportacaoDeArquivos`)
     //
-    // DESIGN DO DOCUMENTO NÃO-SALVO (registrado no relatório): exemplar TRAÇADO é `EditCopy` acima —
-    // "converte bytes -> DocumentSession.WriteNewFile (mesmo AtomicWrite de Save/SaveAs) -> await
-    // OpenPath(novoCaminho)", a MESMA receita, escolhida por ser a MENOS invasiva consistente com um
-    // precedente já existente no código (DocumentSession não precisou ganhar um construtor "pathless" —
-    // continua abrindo de um caminho real de disco sempre, só que aqui o caminho é um arquivo TEMPORÁRIO
-    // recém-escrito, nunca um caminho escolhido pelo usuário). A ALTERNATIVA cogitada (estender
-    // DocumentSession para abrir sem nenhum arquivo em disco, "pathless open") foi rejeitada: exigiria
-    // uma 2ª forma de construir a sessão só para este caso, quando o app já tem um jeito PROVADO de
-    // materializar bytes recém-produzidos como um arquivo real e abrir uma sessão de verdade sobre ele.
+    // DESIGN DO DOCUMENTO NÃO-SALVO (Task 2, Plano 7; generalizado a todos os tipos na Task 5): exemplar
+    // TRAÇADO é `EditCopy` abaixo — "converte bytes -> DocumentSession.WriteNewFile (mesmo AtomicWrite de
+    // Save/SaveAs) -> abre o PDF", a MESMA receita (DocumentSession continua abrindo de um caminho real de disco
+    // sempre; aqui o caminho é um arquivo TEMPORÁRIO recém-escrito, nunca um caminho escolhido pelo usuário).
     //
-    // POR QUE TEMP (não um arquivo permanente ao lado do original, como EditCopy faz): a imagem
-    // convertida NUNCA teve um "lar" escolhido pelo usuário — ele só pediu para ABRIR uma foto, não
-    // decidiu ainda ONDE o PDF resultante deveria morar. Gravar ao lado do original poluiria a pasta do
-    // usuário com um .pdf que ele não pediu explicitamente; gravar em %TEMP% deixa claro que é um estado
-    // TRANSITÓRIO até o usuário decidir (Salvar como). `NeedsSaveAs = true` (setado logo abaixo) é a
-    // salvaguarda que impede um "Salvar" (Ctrl+S) de gravar SILENCIOSAMENTE de volta nesse temp — ver
-    // doc XML de `Save`/`TryResolveDirtyDocument`.
+    // POR QUE TEMP (não um arquivo ao lado do original): o usuário só pediu para ABRIR a foto/o texto, não decidiu
+    // ainda ONDE o PDF deveria morar — gravar ao lado do original poluiria a pasta com um .pdf que ele não pediu.
+    // `NeedsSaveAs = true` impede um "Salvar" (Ctrl+S) de gravar SILENCIOSAMENTE de volta nesse temp; e
+    // `ArquivoDeOrigem` faz a aba mostrar o nome do ORIGINAL e o "Salvar como" sugerir MESMA pasta, MESMO nome,
+    // extensão .pdf (o original nunca é sobrescrito — ver `SaveAs`). Os RECENTES guardam o ORIGINAL (reabrir pelo
+    // menu converte de novo), nunca o PDF temporário.
     //
-    // SEM dedupe por caminho ORIGINAL de propósito (decisão registrada no relatório): o dedupe padrão de
-    // `OpenPath` (mesmo `Session.FilePath`) nunca dispara aqui porque cada chamada gera um caminho temp
-    // com um GUID novo (`BuildConvertedImageTempPath`) — abrir a MESMA imagem duas vezes produz DOIS
-    // documentos. Aceito: um cache de conversões (dedupe por caminho de ORIGEM) adicionaria estado extra
-    // sem um requisito real do brief; cada import é tratado como um rascunho novo, nunca uma referência
-    // compartilhada a uma conversão anterior.
-    private async Task OpenImageAsNewDocument(string imagePath)
+    // SEM dedupe por caminho ORIGINAL de propósito: cada conversão gera uma pasta temp com GUID novo — abrir a MESMA
+    // foto duas vezes produz DOIS documentos (cada import é um rascunho novo).
+    private async Task OpenConvertedAsNewDocument(string sourcePath)
     {
-        IsOpening = true;
+        _conversoesEmVoo++;
+        AtualizarIndicadorAbrindo();
         try
         {
-            byte[] pdfBytes;
-            try { pdfBytes = await ImageImport.ConvertToPdfAsync(imagePath, _editor); }
-            catch (Exception ex) { _notifyError(PrefixoErroAbrir + ex.Message); return; }
+            // fora da thread da UI (as fachadas convertem no pool / na thread STA do RTF): um CSV de 50 mil linhas
+            // ou um TIFF de 200 páginas não congela a janela; a barra de status mostra "Convertendo para PDF…".
+            ArquivoConvertido convertido;
+            try { convertido = await ImportacaoDeArquivos.ConvertToPdfAsync(sourcePath, _editor); }
+            catch (Exception ex)
+            {
+                RemoverDosRecentes(sourcePath);
+                _notifyError(PrefixoErroAbrir + ex.Message);
+                return;
+            }
 
-            string tempPath = BuildConvertedImageTempPath(imagePath);
+            string tempPath = BuildConvertedTempPath(sourcePath);
+            string pastaTemp = Path.GetDirectoryName(tempPath)!;
             try
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(tempPath)!);
-                await Task.Run(() => DocumentSession.WriteNewFile(tempPath, pdfBytes));
+                Directory.CreateDirectory(pastaTemp);
+                await Task.Run(() => DocumentSession.WriteNewFile(tempPath, convertido.Pdf));
             }
-            catch (Exception ex) { _notifyError(PrefixoErroAbrir + ex.Message); return; }
+            catch (Exception ex)
+            {
+                ConversaoTemporaria.Apagar(pastaTemp); // revisão M9: nada fica para trás
+                _notifyError(PrefixoErroAbrir + ex.Message);
+                return;
+            }
 
-            await OpenPath(tempPath);
-            // Task 2 (Plano 7): NeedsSaveAs setado DEPOIS que a aba já existe (não antes) — se a
-            // abertura em si falhar (ex.: PDFium recusa o resultado por algum motivo), não há
-            // DocumentViewModel nenhum para marcar; o guard de caminho abaixo garante que só marcamos o
-            // documento que REALMENTE corresponde a esta conversão (defesa contra uma corrida
-            // improvável onde SelectedDocument mudou por outro caminho entre o await acima e esta linha).
-            if (SelectedDocument is { } doc && string.Equals(doc.Session.FilePath, tempPath, StringComparison.OrdinalIgnoreCase))
-                doc.NeedsSaveAs = true;
+            // A aba devolvida é a DESTA conversão (caminho temp único) — marcada só depois de existir: se a abertura
+            // em si falhar (PDFium recusa o resultado), não há aba nenhuma para marcar.
+            if (await AbrirPdfAsync(tempPath, caminhoRecente: sourcePath) is not { } doc)
+            {
+                ConversaoTemporaria.Apagar(pastaTemp);
+                return;
+            }
+            doc.NeedsSaveAs = true;
+            doc.ArquivoDeOrigem = sourcePath;
+            doc.AvisoDeConversao = convertido.Aviso;
+            doc.PastaTemporariaDeConversao = pastaTemp; // revisão M9: apagada no Salvar como e ao fechar a aba
         }
-        finally { IsOpening = _opening.Count > 0; }
+        finally
+        {
+            _conversoesEmVoo--;
+            AtualizarIndicadorAbrindo();
+        }
     }
 
-    // "<nome-sem-extensão> (convertido).pdf" numa pasta TEMP própria por GUID (nunca reaproveitada —
-    // mesmo raciocínio de `DocumentSession.NewUndoSpillDirectory`) — o GUID na pasta (não no nome do
-    // arquivo) é o que garante caminhos diferentes em aberturas repetidas da MESMA imagem, mantendo o
-    // NOME exibido na aba limpo ("foto (convertido).pdf", nunca "foto (convertido)-a1b2c3.pdf").
-    private static string BuildConvertedImageTempPath(string imagePath)
+    // "<nome-sem-extensão>.pdf" numa pasta TEMP própria por GUID (nunca reaproveitada — mesmo raciocínio de
+    // `DocumentSession.NewUndoSpillDirectory`) — o GUID na pasta (não no nome do arquivo) é o que garante caminhos
+    // diferentes em aberturas repetidas do MESMO original, mantendo o nome do PDF limpo ("foto.pdf"): é dele que
+    // saem os nomes sugeridos de Extrair/Assinar/PDF-A ("foto (assinado).pdf"), não "foto (convertido) (assinado)".
+    private static string BuildConvertedTempPath(string sourcePath)
     {
-        string fileName = $"{Path.GetFileNameWithoutExtension(imagePath)} (convertido).pdf";
+        string fileName = $"{Path.GetFileNameWithoutExtension(sourcePath)}.pdf";
         return Path.Combine(Path.GetTempPath(), "mPDF", $"open-{Guid.NewGuid():N}", fileName);
     }
 
@@ -649,9 +755,11 @@ public sealed partial class MainViewModel : ObservableObject
         // Revisão M2/N2: Salvar ou QUALQUER operação com o pino armado (consertar, edição, OCR…) em voo -> NÃO fecha
         // (aba nem janela). Perguntar levaria a um 2º `TrySaveSync` gravando o MESMO arquivo junto com a operação, e
         // ao Dispose da sessão com o pino armado. Fechar volta a funcionar quando a operação termina.
-        if (doc.IsSaving || doc.Session.IsEditInFlight) { _notifyInfo(AguardeOperacaoNotice); return false; }
-        if (!doc.IsDirty) return true;
-        var choice = _confirmClose.Confirm(doc.Session.FileName);
+        if (EmVoo(doc)) { _notifyInfo(AguardeOperacaoNotice); return false; }
+        // Revisão M17: aba CONVERTIDA nunca salva ("foto.jpg (não salvo)") também pergunta — limpa, mas o PDF ainda
+        // não existe em lugar nenhum (o verbo "Converter em PDF com mPDF" promete um arquivo).
+        if (!Pendente(doc)) return true;
+        var choice = _confirmClose.Confirm(doc.NomeExibido);
         switch (choice)
         {
             case CloseConfirmation.Cancel:
@@ -681,11 +789,13 @@ public sealed partial class MainViewModel : ObservableObject
     // "Save que falha": a aba NÃO fecha, sem notificar erro nenhum — cancelar não é uma falha).
     private bool TrySaveAsSync(DocumentViewModel doc)
     {
-        if (_dialogs.PickPdfToSaveAs(doc.Session.FilePath) is not { } path) return false;
+        if (_dialogs.PickPdfToSaveAs(doc.CaminhoSugeridoParaSalvar) is not { } path) return false;
+        if (RecusaSobrescreverOriginal(doc, path)) return false;
         try
         {
             doc.Session.SaveAs(path);
             doc.NeedsSaveAs = false;
+            ApagarTemporariaDaConversao(doc);
             _recent.Add(path);
             OnPropertyChanged(nameof(RecentFiles));
             return true;
@@ -704,11 +814,47 @@ public sealed partial class MainViewModel : ObservableObject
     // usuário) — comportamento aceito, mesma limitação de qualquer app que processa uma lista
     // sequencialmente. NÃO faz Dispose de nada — quem descarta os DocumentViewModel continua sendo
     // MainWindow.OnClosed, chamado pelo WPF só depois que OnClosing deixa a janela fechar de fato.
+    //
+    // Validação 6b (2026-10-18): o "um prompt POR documento" acima virou 24 prompts seguidos ao fechar a janela com
+    // 24 abas convertidas. Agora, com MAIS DE UM documento pendente (sujo, ou convertido nunca salvo — `Pendente`),
+    // a janela pergunta UMA vez (`IConfirmCloseService.ConfirmAll`, com a lista): Salvar todos… / Descartar todos /
+    // Cancelar. PDF comum e convertido seguem a MESMA regra (nenhum tipo pergunta por aba ao fechar a janela).
+    // "Salvar todos" percorre os pendentes em ordem pelo MESMO caminho do prompt por aba (`SalvarParaFechar`: PDF
+    // comum grava no lugar; convertido abre o "Salvar como" dele, com a aba selecionada para o usuário ver qual é);
+    // o 1º cancelamento ou falha cancela a saída (os já salvos ficam salvos — mesma limitação aceita acima). Com UM
+    // pendente, o prompt por aba de sempre; fechar UMA aba (`CloseDocument`) também continua por aba. Operação em voo
+    // em QUALQUER aba bloqueia antes de perguntar qualquer coisa.
     public bool ConfirmCloseAll()
     {
-        foreach (var doc in Documents)
-            if (!TryResolveDirtyDocument(doc)) return false;
-        return true;
+        if (Documents.Any(EmVoo)) { _notifyInfo(AguardeOperacaoNotice); return false; }
+        var pendentes = Documents.Where(Pendente).ToList();
+        if (pendentes.Count == 0) return true;
+        if (pendentes.Count == 1) return TryResolveDirtyDocument(pendentes[0]);
+
+        switch (_confirmClose.ConfirmAll(pendentes.Select(d => d.NomeExibido).ToList()))
+        {
+            case CloseConfirmation.Save:
+                foreach (var doc in pendentes)
+                    if (!SalvarParaFechar(doc)) return false;
+                return true;
+            case CloseConfirmation.Discard:
+                return true;
+            case CloseConfirmation.Cancel:
+            default:
+                return false;
+        }
+    }
+
+    private static bool EmVoo(DocumentViewModel doc) => doc.IsSaving || doc.Session.IsEditInFlight;
+
+    /// Precisa de uma decisão do usuário antes de fechar (mesma regra de `TryResolveDirtyDocument`).
+    private static bool Pendente(DocumentViewModel doc) => doc.IsDirty || doc.NeedsSaveAs;
+
+    private bool SalvarParaFechar(DocumentViewModel doc)
+    {
+        if (!doc.NeedsSaveAs) return TrySaveSync(doc);
+        SelectedDocument = doc; // o "Salvar como" que abre é desta aba — deixá-la à vista
+        return TrySaveAsSync(doc);
     }
 
     // Task 8: chama o WPF PrintDialog nativo diretamente do VM — mesmo precedente já aberto por
@@ -741,7 +887,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if (SelectedDocument is not { } doc) return;
         // Task 2 (Plano 7): documento TEMP-BACKED (aberto de uma imagem convertida — ver
-        // OpenImageAsNewDocument) NUNCA pode ser salvo silenciosamente de volta no arquivo em %TEMP% —
+        // OpenConvertedAsNewDocument) NUNCA pode ser salvo silenciosamente de volta no arquivo em %TEMP% —
         // "Salvar" vira "Salvar como" até o usuário escolher um destino real. Reusa o MESMO método
         // `SaveAs` (não uma cópia da lógica): `doc == SelectedDocument` aqui, então chamar o corpo do
         // comando direto (sem passar por `SaveAsCommand.ExecuteAsync`) já tem as mesmas precondições que
@@ -768,7 +914,33 @@ public sealed partial class MainViewModel : ObservableObject
     // `CanApplyMarkup`/`CanSign`/etc. em `DocumentViewModel` (o pino é COMPARTILHADO entre leitor,
     // organizador e, a partir de agora, o próprio Save/SaveAs). `OnSelectedSessionEditInFlightChanged`
     // (acima) e `OnSelectedDocumentPropertyChanged` (IsDirty) mantêm isto reavaliado.
-    private bool CanSave() => SelectedDocument is { IsDirty: true } && !SelectedDocument.Session.IsEditInFlight;
+    // Task 5 (plano 2026-10-17): aba CONVERTIDA (NeedsSaveAs) também habilita Salvar mesmo limpa — é o jeito de
+    // "salvar a foto/o texto em PDF" (Ctrl+S vira Salvar como, ver `Save`).
+    private bool CanSave() => SelectedDocument is { } doc && (doc.IsDirty || doc.NeedsSaveAs) && !doc.Session.IsEditInFlight;
+
+    /// Task 5 (plano 2026-10-17): nunca grava o PDF POR CIMA do arquivo original de uma aba convertida (ex.: o usuário
+    /// digitou "foto.jpg" no Salvar como). Recusa notificada em pt-BR; o documento continua como estava.
+    /// Revisão M2: além da grafia do caminho, a IDENTIDADE do arquivo (volume + índice do NTFS) quando o destino
+    /// existe — link físico, UNC x unidade, `subst` e junções escapavam da comparação de texto.
+    private bool RecusaSobrescreverOriginal(DocumentViewModel doc, string destino)
+    {
+        if (doc.ArquivoDeOrigem is not { } origem) return false;
+        bool mesmo;
+        try { mesmo = string.Equals(Path.GetFullPath(origem), Path.GetFullPath(destino), StringComparison.OrdinalIgnoreCase); }
+        catch (Exception) { mesmo = string.Equals(origem, destino, StringComparison.OrdinalIgnoreCase); }
+        if (!mesmo) mesmo = IdentidadeDeArquivo.MesmoArquivo(origem, destino);
+        if (!mesmo) return false;
+        _notifyError($"O PDF não pode ser salvo por cima do arquivo original '{Path.GetFileName(origem)}'. Escolha outro nome.");
+        return true;
+    }
+
+    /// Revisão M9: depois de um Salvar como bem-sucedido o PDF temporário da conversão não serve mais.
+    private static void ApagarTemporariaDaConversao(DocumentViewModel doc)
+    {
+        if (doc.PastaTemporariaDeConversao is not { } pasta) return;
+        doc.PastaTemporariaDeConversao = null;
+        ConversaoTemporaria.Apagar(pasta);
+    }
 
     // Task 3 (Plano 3a): "Salvar como…" — sempre disponível havendo um documento (mesmo limpo,
     // diferente de Save). Escrita atômica simples (sem .bak — ver doc XML de DocumentSession.SaveAs);
@@ -783,7 +955,10 @@ public sealed partial class MainViewModel : ObservableObject
     private async Task SaveAs()
     {
         if (SelectedDocument is not { } doc) return;
-        if (_dialogs.PickPdfToSaveAs(doc.Session.FilePath) is not { } path) return;
+        // Task 5 (plano 2026-10-17): aba convertida sugere a pasta/nome do ORIGINAL com .pdf (foto.jpg -> foto.pdf);
+        // se esse PDF já existir, o próprio diálogo pergunta se substitui (OverwritePrompt padrão do SaveFileDialog).
+        if (_dialogs.PickPdfToSaveAs(doc.CaminhoSugeridoParaSalvar) is not { } path) return;
+        if (RecusaSobrescreverOriginal(doc, path)) return;
         if (!doc.Session.TryBeginEdit()) return; // outra edição em voo — mesmo funil de qualquer outro comando
         doc.IsSaving = true;
         try
@@ -794,6 +969,7 @@ public sealed partial class MainViewModel : ObservableObject
             // direto ali (sem desviar de novo pra este mesmo diálogo). No-op para um documento que já
             // não era temp-backed (o caso comum, `NeedsSaveAs` já false).
             doc.NeedsSaveAs = false;
+            ApagarTemporariaDaConversao(doc);
             _recent.Add(path);
             OnPropertyChanged(nameof(RecentFiles));
         }
@@ -817,23 +993,15 @@ public sealed partial class MainViewModel : ObservableObject
     // do campo), não `PdfEditorFactory.Create()` inline como `EditCopy` — só pra Merge/Split, adicionado
     // na revisão pós-Task 4 pra permitir testar o catch de `ArgumentException` abaixo sem o motor real.
 
-    /// Revisão N3: lê UM arquivo escolhido no Juntar com a falha em pt-BR NOMEANDO o arquivo (a mensagem crua do .NET
-    /// sai em inglês e não diz qual dos vários falhou). Imagem: `ImageImport` já nomeia nas falhas de conversão.
-    private byte[] LerParaJuntar(string path)
-    {
-        string nome = Path.GetFileName(path);
-        try { return ImageImport.ReadOrConvertToPdf(path, _editor); }
-        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
-        { throw new IOException($"'{nome}' não foi encontrado.", ex); }
-        catch (UnauthorizedAccessException ex)
-        { throw new IOException($"Sem permissão para ler '{nome}'.", ex); }
-        catch (IOException ex)
-        { throw new IOException($"'{nome}' não pôde ser lido — pode estar aberto em outro programa.", ex); }
-    }
+    /// Revisão N3 + Task 5 (plano 2026-10-17): lê UM arquivo escolhido no Juntar — PDF como está, os demais tipos
+    /// convertidos pelo classificador único (`ImportacaoDeArquivos.ConvertToPdf`) — com TODA falha em pt-BR NOMEANDO o
+    /// arquivo (inexistente, travado, sem permissão, tipo não suportado, conversão recusada): sem o nome, o usuário
+    /// não saberia QUAL dos vários falhou.
+    private ArquivoConvertido LerParaJuntar(string path) => ImportacaoDeArquivos.ConvertToPdf(path, _editor);
 
     /// ➕ Juntar (brief) — SEMPRE habilitado (nenhum `CanExecute`), mesmo sem documento algum aberto.
     /// Diálogo devolve os caminhos JÁ na ordem de concatenação; lê os bytes (convertendo cada entrada de
-    /// IMAGEM pra PDF na fronteira — Task 2, Plano 7, `ImageImport.ReadOrConvertToPdf`, ANTES de
+    /// IMAGEM/SVG/TXT/CSV/RTF pra PDF na fronteira — `ImportacaoDeArquivos.ConvertToPdf`, ANTES de
     /// `MergeDocuments`; o motor só enxerga PDFs, nunca uma entrada de imagem crua), concatena via
     /// `MergeDocuments`, grava como arquivo NOVO (SaveFileDialog) e abre o resultado numa aba nova —
     /// `OpenPath` (mesmo caminho de abrir qualquer PDF, dedupe/seleção de aba inclusos de graça).
@@ -853,8 +1021,19 @@ public sealed partial class MainViewModel : ObservableObject
         if (_mergeDialog.PickFilesToMerge() is not { Count: > 0 } paths) return;
 
         byte[][] inputs;
-        try { inputs = await Task.Run(() => paths.Select(LerParaJuntar).ToArray()); }
+        List<string> avisos;
+        // Task 5 (plano 2026-10-17): converter imagens/textos pode levar segundos — mesmo indicador "Convertendo para
+        // PDF…" da barra de status (o lote roda no pool, a janela segue respondendo).
+        bool converte = paths.Any(ImportacaoDeArquivos.PrecisaConverter);
+        if (converte) { _conversoesEmVoo++; AtualizarIndicadorAbrindo(); }
+        try
+        {
+            var lidos = await Task.Run(() => paths.Select(LerParaJuntar).ToArray());
+            inputs = lidos.Select(l => l.Pdf).ToArray();
+            avisos = lidos.Where(l => l.Aviso is not null).Select(l => l.Aviso!).ToList();
+        }
         catch (Exception ex) { _notifyError(PrefixoErroAbrir + ex.Message); return; }
+        finally { if (converte) { _conversoesEmVoo--; AtualizarIndicadorAbrindo(); } }
 
         // C1 (revisão final pré-merge): `MergeDocuments` agora tira o widget visual de assinatura de
         // CADA fonte antes de mesclar (ver `PdfEditor.MergeDocuments`) — o arquivo unificado NUNCA fica
@@ -886,6 +1065,8 @@ public sealed partial class MainViewModel : ObservableObject
         string message = $"Documento unificado salvo em {Path.GetFileName(savePath)}.";
         if (anySourceSigned)
             message += " Atenção: um ou mais documentos de origem estavam assinados. O arquivo gerado NÃO está assinado.";
+        // Task 5 (plano 2026-10-17): o que a conversão deixou de fora (imagens do RTF) — junto da confirmação.
+        foreach (var aviso in avisos) message += " " + aviso;
         _notifyInfo(message);
         await OpenPath(savePath);
     }

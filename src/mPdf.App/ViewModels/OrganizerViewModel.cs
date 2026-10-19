@@ -76,13 +76,20 @@ public sealed partial class OrganizerViewModel : ObservableObject, IDisposable
         var n => $"{n} páginas selecionadas",
     };
 
+    /// Task 5 (plano 2026-10-17): aviso que não interrompe (imagens do RTF inserido que ficaram de fora). O documento
+    /// passa a faixa informativa dele (`DocumentViewModel.AvisoDeConversao`); sem documento, cai no `notifyInfo`.
+    private readonly Action<string> _avisoNaoBloqueante;
+    private readonly Func<IDisposable?>? _indicarConversao;
+
     public OrganizerViewModel(
         DocumentSession session,
         IPdfEditor editor,
         Action<string> notifyError,
         Func<bool> canEdit,
         IFileDialogService? dialogs = null,
-        Action<string>? notifyInfo = null)
+        Action<string>? notifyInfo = null,
+        Action<string>? avisoNaoBloqueante = null,
+        Func<IDisposable?>? indicarConversao = null)
     {
         _session = session;
         _editor = editor;
@@ -91,6 +98,8 @@ public sealed partial class OrganizerViewModel : ObservableObject, IDisposable
         // Task 0 (Plano 3c): defaults vêm do seam `UiPrompts` — ver doc XML de UiPrompts.
         _dialogs = dialogs ?? UiPrompts.CreateFileDialog();
         _notifyInfo = notifyInfo ?? UiPrompts.NotifyInfo;
+        _avisoNaoBloqueante = avisoNaoBloqueante ?? _notifyInfo;
+        _indicarConversao = indicarConversao;
         _renderer = new PdfDocumentRenderer(_session.Snapshot);
         _scheduler = new RenderScheduler((pageIndex, scale) => _renderer.RenderPage(pageIndex, scale));
         BuildPages();
@@ -310,12 +319,17 @@ public sealed partial class OrganizerViewModel : ObservableObject, IDisposable
             // origem (logo abaixo) continua UNIFORME de propósito: uma imagem convertida É um PDF válido
             // sem nenhuma assinatura, então `HasSignatures` sobre ela devolve `false` normalmente — sem
             // caso especial nenhum pra pular a checagem (decisão registrada no relatório).
+            // Task 5 (plano 2026-10-17): PDF como está; imagem/SVG/TXT/CSV/RTF convertidos pelo classificador único
+            // (fora da thread da UI); tipo não suportado/arquivo ilegível -> mensagem pt-BR nomeando o arquivo.
             byte[] source;
+            string? avisoDaConversao;
+            // revisão M12: arquivo que será CONVERTIDO (CSV grande, RTF...) acende "Convertendo para PDF…" na janela
+            using (ImportacaoDeArquivos.PrecisaConverter(path) ? _indicarConversao?.Invoke() : null)
             try
             {
-                source = ImageImport.IsImagePath(path)
-                    ? await ImageImport.ConvertToPdfAsync(path, _editor)
-                    : await Task.Run(() => File.ReadAllBytes(path));
+                var lido = await ImportacaoDeArquivos.ConvertToPdfAsync(path, _editor);
+                source = lido.Pdf;
+                avisoDaConversao = lido.Aviso;
             }
             catch (Exception ex) { _notifyError(ex.Message); return; }
 
@@ -338,6 +352,7 @@ public sealed partial class OrganizerViewModel : ObservableObject, IDisposable
 
             if (sourceWasSigned)
                 _notifyInfo("Atenção: o documento inserido estava assinado. As páginas inseridas NÃO estão assinadas.");
+            if (avisoDaConversao is not null) _avisoNaoBloqueante(avisoDaConversao);
         }
         finally { _session.EndEdit(); }
     }

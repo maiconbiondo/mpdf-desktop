@@ -13,6 +13,12 @@ public partial class MainWindow : Window
 {
     public MainViewModel ViewModel { get; }
 
+    /// Task 5 (plano 2026-10-17): arrastar arquivos do Explorer para QUALQUER ponto da janela (inclusive a área do
+    /// documento aberto) abre todos os suportados — mesma ponte da tela de boas-vindas (`ArquivosArrastados`).
+    private void Window_DragOver(object sender, DragEventArgs e) => Views.ArquivosArrastados.AoArrastarPorCima(e);
+
+    private async void Window_Drop(object sender, DragEventArgs e) => await Views.ArquivosArrastados.AoSoltarAsync(e, DataContext);
+
     public MainWindow()
     {
         InitializeComponent();
@@ -29,7 +35,7 @@ public partial class MainWindow : Window
         catch { /* melhor esforço — nunca pode impedir a janela de abrir */ }
         // Task 2 (Plano 7, fix Important 1 pós-revisão): MESMO raciocínio/MESMO try-catch acima, agora
         // também pros PDFs temporários de imagem convertida (%TEMP%\mPDF\open-*, mais de 24h) deixados
-        // por MainViewModel.OpenImageAsNewDocument quando o usuário nunca dá "Salvar como" (ou o app
+        // por MainViewModel.OpenConvertedAsNewDocument quando o usuário nunca dá "Salvar como" (ou o app
         // crasha/fecha antes) — ver doc XML de DocumentSession.SweepOrphanConvertedImageDirectories.
         try { DocumentSession.SweepOrphanConvertedImageDirectories(); }
         catch { /* melhor esforço — nunca pode impedir a janela de abrir */ }
@@ -157,7 +163,8 @@ public partial class MainWindow : Window
 
     // I3 (revisão pós-Task 3, Plano 3a): fechar a JANELA inteira (✕ da barra de título, Alt+F4) tinha
     // o MESMO risco de perda de dados que fechar uma aba (CloseDocument já perguntava; a janela não).
-    // ConfirmCloseAll pergunta (via o MESMO IConfirmCloseService) por CADA documento sujo; qualquer
+    // ConfirmCloseAll pergunta via o MESMO IConfirmCloseService (por aba com UM pendente; com mais de um,
+    // validação 6b, UMA pergunta "Salvar todos… / Descartar todos / Cancelar"); qualquer
     // recusa (Cancelar, ou Salvar que falha) cancela o fechamento da janela inteira — e.Cancel=true
     // PÁRA aqui, ANTES de OnClosed rodar, então nenhum documento é descartado nesse caso.
     protected override void OnClosing(CancelEventArgs e)

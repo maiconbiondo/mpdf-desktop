@@ -14,7 +14,8 @@
         FontFamily="{DynamicResource Fonte.Inter}" FontSize="12.5"
         Background="{DynamicResource Cor.FundoJanela}"
         Foreground="{DynamicResource Cor.TextoPrimario}"
-        UseLayoutRounding="True" TextOptions.TextFormattingMode="Ideal">
+        UseLayoutRounding="True" TextOptions.TextFormattingMode="Ideal"
+        AllowDrop="True" DragOver="Window_DragOver" Drop="Window_Drop">
 
     <!-- Barra de título NATIVA do Windows (min/max/fechar, título, ícone, Snap Layouts no Win11) — substituiu
          a title bar custom do Plano 14 (WindowChrome). A cor do caption segue o modo claro/escuro do
@@ -251,7 +252,7 @@
                             </TextBlock.Style>
                         </TextBlock>
                         <!-- Indicadores transientes (abrindo/salvando) — mesma fiação do Plano 12. -->
-                        <TextBlock Text="Abrindo documento…" Margin="16,0,0,0" FontSize="11" Foreground="{DynamicResource Cor.TextoSecundario}" VerticalAlignment="Center"
+                        <TextBlock Text="{Binding TextoAbrindo, FallbackValue='Abrindo documento…'}" Margin="16,0,0,0" FontSize="11" Foreground="{DynamicResource Cor.TextoSecundario}" VerticalAlignment="Center"
                                    Visibility="{Binding IsOpening, Converter={StaticResource BoolToVis}}"/>
                         <TextBlock Text="Salvando…" Margin="16,0,0,0" FontSize="11" Foreground="{DynamicResource Cor.TextoSecundario}" VerticalAlignment="Center"
                                    Visibility="{Binding SelectedDocument.IsSaving, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}"/>
@@ -323,6 +324,23 @@
                                    Text="Este arquivo estava codificado (Base64) — outros programas não conseguem abri-lo."/>
                     </StackPanel>
                     <Button Grid.Column="1" Content="Consertar arquivo" Command="{Binding SelectedDocument.ConsertarArquivoCommand}"
+                            Style="{StaticResource mPdf.Button.FaixaNeutra}" Margin="8,0,0,0"/>
+                </Grid>
+            </Border>
+
+            <!-- Aviso da conversão (Task 5, plano 2026-10-17): faixa NÃO bloqueante — ex.: imagens/objetos do RTF que
+                 ficaram de fora do PDF. Mesmo visual da faixa do Base64; "Fechar" dispensa. -->
+            <Border x:Name="AvisoConversaoBanner" DockPanel.Dock="Top"
+                    Background="{DynamicResource Cor.FaixaInfo}" BorderBrush="#334A90E2" BorderThickness="0,0,0,1" Padding="18,9"
+                    Visibility="{Binding SelectedDocument.TemAvisoDeConversao, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}">
+                <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock FontFamily="{DynamicResource Fonte.PhosphorFill}" FontSize="16" Foreground="{DynamicResource Cor.IconeAzul}" Text="{icons:PhosphorIcon info}" VerticalAlignment="Center"/>
+                        <TextBlock Margin="10,0,0,0" Foreground="{DynamicResource Cor.TextoPrimario}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                   Text="{Binding SelectedDocument.AvisoDeConversao, FallbackValue=''}"/>
+                    </StackPanel>
+                    <Button Grid.Column="1" Content="Fechar" Command="{Binding SelectedDocument.FecharAvisoDeConversaoCommand}"
                             Style="{StaticResource mPdf.Button.FaixaNeutra}" Margin="8,0,0,0"/>
                 </Grid>
             </Border>

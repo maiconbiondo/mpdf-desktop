@@ -1,0 +1,65 @@
+<Window x:Class="mPdf.App.Views.FecharVariosDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:icons="clr-namespace:mPdf.App.Icons"
+        Title="Fechar o mPDF" Width="480" SizeToContent="Height" WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False" ResizeMode="NoResize" WindowStyle="None" AllowsTransparency="True"
+        Background="Transparent" FontFamily="{DynamicResource Fonte.Inter}">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <!-- Mesma mescla LOCAL do tema dos outros diálogos (ver MergeFilesDialog.xaml). -->
+                <ResourceDictionary Source="pack://application:,,,/mPdf.App;component/Themes/mPdfTheme.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Window.Resources>
+    <!-- Validação 6b: prompt ÚNICO ao fechar a janela com mais de um documento pendente (sujo ou convertido nunca
+         salvo) — antes era um MessageBox por documento (24 seguidos num teste). -->
+    <Border Style="{StaticResource mPdf.Dialog.Superficie}" Margin="16">
+        <DockPanel>
+            <Border DockPanel.Dock="Top" Background="Transparent" BorderBrush="{DynamicResource Cor.BordaSutil}"
+                    BorderThickness="0,0,0,1" Padding="22,18" MouseLeftButtonDown="Header_MouseLeftButtonDown">
+                <StackPanel Orientation="Horizontal">
+                    <Border Style="{StaticResource mPdf.Dialog.IconeHeader}">
+                        <TextBlock FontFamily="{DynamicResource Fonte.PhosphorFill}" FontSize="17" Foreground="White"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" Text="{icons:PhosphorIcon floppy-disk}"/>
+                    </Border>
+                    <StackPanel VerticalAlignment="Center" Margin="11,0,0,0">
+                        <TextBlock Text="Fechar o mPDF" Style="{StaticResource mPdf.Dialog.Titulo}"/>
+                        <TextBlock x:Name="Resumo" Style="{StaticResource mPdf.Dialog.Subtitulo}"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <Border DockPanel.Dock="Bottom" Background="{DynamicResource Cor.FundoDialogoRodape}"
+                    BorderBrush="{DynamicResource Cor.BordaSutil}" BorderThickness="0,1,0,0"
+                    CornerRadius="0,0,13,13" Padding="22,16">
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button x:Name="CancelarBotao" Content="Cancelar" Margin="0,0,10,0" IsCancel="True" Click="Cancelar_Click"
+                            Style="{StaticResource mPdf.Button.DialogCancelar}"/>
+                    <Button x:Name="DescartarBotao" Content="Descartar todos" Margin="0,0,10,0" Click="Descartar_Click"
+                            Style="{StaticResource mPdf.Button.DialogNeutro}"/>
+                    <Button x:Name="SalvarBotao" Content="Salvar todos…" IsDefault="True" Click="Salvar_Click"
+                            Style="{StaticResource mPdf.Button.DialogPrimario}"/>
+                </StackPanel>
+            </Border>
+
+            <StackPanel Margin="22,18,22,16">
+                <TextBlock Text="Estes documentos têm alterações não salvas:" Style="{StaticResource mPdf.Dialog.Label}"
+                           Margin="0,0,0,8"/>
+                <ScrollViewer MaxHeight="180" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <ItemsControl x:Name="Lista">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding StringFormat='•  {0}'}" FontSize="12.5" Margin="0,0,0,3"
+                                           Foreground="{DynamicResource Cor.TextoPrimario}" TextTrimming="CharacterEllipsis"/>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+                <TextBlock Margin="0,12,0,0" TextWrapping="Wrap" FontSize="11.5" Foreground="{DynamicResource Cor.TextoSecundario}"
+                           Text="Salvar todos grava cada documento; os convertidos (que ainda não têm arquivo PDF) pedem onde salvar, um de cada vez. Cancelar qualquer um mantém o mPDF aberto."/>
+            </StackPanel>
+        </DockPanel>
+    </Border>
+</Window>

@@ -11,13 +11,16 @@ public sealed class FileDialogService : IFileDialogService
     // duplicar o filtro em 2 lugares. Um caminho de imagem escolhido aqui é convertido na fronteira do
     // App (`ImageImport`) pelos dois chamadores — este serviço só devolve o caminho escolhido, nunca
     // decide o que fazer com ele.
+    /// Filtro de Abrir e Inserir (o mesmo do Juntar — `MergeFilesDialog.FiltroArquivos`).
+    internal static string FiltroAbrir => ImportacaoDeArquivos.FiltroDeAbertura;
+
     public string? PickPdfToOpen()
     {
         var dlg = new OpenFileDialog
         {
             Title = "Abrir",
-            Filter = "Documentos PDF e imagens (*.pdf;*.jpg;*.jpeg;*.png)|*.pdf;*.jpg;*.jpeg;*.png|" +
-                     "Documentos PDF (*.pdf)|*.pdf|Imagens (*.jpg;*.jpeg;*.png)|*.jpg;*.jpeg;*.png",
+            // Task 5 (plano 2026-10-17): "Todos os suportados" + PDF/Imagens/Textos/SVG, da tabela do classificador.
+            Filter = FiltroAbrir,
         };
         return dlg.ShowDialog() == true ? dlg.FileName : null;
     }

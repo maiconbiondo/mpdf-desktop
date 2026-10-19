@@ -341,6 +341,62 @@ internal sealed class FakePdfEditor : IPdfEditor
         return ImageToPdfResult ?? Fixtures.A4();
     }
 
+    // Abrir imagens (Task 1): lote de páginas decodificadas no App (TIFF/BMP/GIF/WEBP/HEIC) — registra
+    // CADA lote recebido; mesmos ThrowOnImageToPdf/ImageToPdfResult do caminho de 1 imagem.
+    public List<IReadOnlyList<byte[]>> ImagesToPdfInputs { get; } = new();
+
+    public byte[] ImagesToPdf(IEnumerable<byte[]> images)
+    {
+        ImagesToPdfInputs.Add(images.ToList()); // materializa: a sequência real é preguiçosa (decodifica sob demanda)
+        if (ThrowOnImageToPdf is { } ex) throw ex;
+        return ImageToPdfResult ?? Fixtures.A4();
+    }
+
+    // Abrir imagens (Task 2): SVG -> PDF no motor; a Task 5 roteia .svg/.svgz pela fachada SvgImport — registra as
+    // entradas (mesmos ThrowOnImageToPdf/ImageToPdfResult dos outros conversores).
+    public List<byte[]> SvgToPdfInputs { get; } = new();
+    public int? SvgToPdfThreadId { get; private set; }
+
+    public byte[] SvgToPdf(byte[] svg)
+    {
+        SvgToPdfInputs.Add(svg);
+        SvgToPdfThreadId = Environment.CurrentManagedThreadId;
+        if (ThrowOnImageToPdf is { } ex) throw ex;
+        return ImageToPdfResult ?? Fixtures.A4();
+    }
+
+    // Abrir textos (Task 3): TXT/CSV -> PDF no motor; registra as entradas (a fachada TextoImport do App é testada
+    // com o motor REAL — este fake só serve à Task 5, que roteia .txt/.csv).
+    public List<string> TextoParaPdfInputs { get; } = new();
+    public List<(IReadOnlyList<IReadOnlyList<string>> Linhas, bool TemCabecalho)> CsvParaPdfInputs { get; } = new();
+    public List<IReadOnlyList<string>?> CsvParaPdfPreambulos { get; } = new();
+
+    public byte[] TextoParaPdf(string texto)
+    {
+        TextoParaPdfInputs.Add(texto);
+        if (ThrowOnImageToPdf is { } ex) throw ex;
+        return ImageToPdfResult ?? Fixtures.A4();
+    }
+
+    public byte[] CsvParaPdf(IReadOnlyList<IReadOnlyList<string>> linhas, bool temCabecalho, IReadOnlyList<string>? preambulo = null)
+    {
+        CsvParaPdfInputs.Add((linhas, temCabecalho));
+        CsvParaPdfPreambulos.Add(preambulo);
+        if (ThrowOnImageToPdf is { } ex) throw ex;
+        return ImageToPdfResult ?? Fixtures.A4();
+    }
+
+    // Abrir textos (Task 4): RTF -> modelo neutro -> PDF no motor; registra a entrada (a fachada RtfImport é testada
+    // com o motor REAL — este fake serve à Task 5, que roteia .rtf).
+    public List<DocumentoFormatado> DocumentoFormatadoParaPdfInputs { get; } = new();
+
+    public byte[] DocumentoFormatadoParaPdf(DocumentoFormatado documento)
+    {
+        DocumentoFormatadoParaPdfInputs.Add(documento);
+        if (ThrowOnImageToPdf is { } ex) throw ex;
+        return ImageToPdfResult ?? Fixtures.A4();
+    }
+
     // Task 3 (Plano 7): "🖼 Imagem" — ToggleImageTool consulta os 2 métodos abaixo ANTES do modo de
     // colocação. Defaults preservam o comportamento de todo teste PRÉ-EXISTENTE que nunca configura
     // nada aqui (mesmo espírito de IsSupportedImageResult acima): imagem "dentro do teto" e "sem

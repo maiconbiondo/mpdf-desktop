@@ -9,6 +9,16 @@ public class PdfEnvelopeTests
     private static byte[] Ascii(string s) => Encoding.ASCII.GetBytes(s);
     private static string B64 => Convert.ToBase64String(Pdf);
 
+    // Task 6 (abrir imagens e textos): o cabeçalho "%PDF-" em qualquer ponto dos primeiros 1024 bytes (tolerância do
+    // PDFium a lixo antes do cabeçalho) — o MESMO critério que o desembrulho do Base64 já usava; o App o reusa para abrir
+    // um PDF com extensão desconhecida.
+    [Fact] public void TemCabecalhoPdf_PdfReal() => Assert.True(PdfEnvelope.TemCabecalhoPdf(Pdf));
+    [Fact] public void TemCabecalhoPdf_ComLixoAntes_DentroDe1024() => Assert.True(PdfEnvelope.TemCabecalhoPdf(new byte[1019].Concat(Pdf).ToArray()));
+    [Fact] public void TemCabecalhoPdf_DepoisDe1024_Nao() => Assert.False(PdfEnvelope.TemCabecalhoPdf(new byte[1020].Concat(Pdf).ToArray()));
+    [Fact] public void TemCabecalhoPdf_SoOPrefixoSemHifen_Nao() => Assert.False(PdfEnvelope.TemCabecalhoPdf(Ascii("%PDF1.7 quase")));
+    [Fact] public void TemCabecalhoPdf_Vazio_Nao() => Assert.False(PdfEnvelope.TemCabecalhoPdf(ReadOnlySpan<byte>.Empty));
+    [Fact] public void TemCabecalhoPdf_Base64DePdf_Nao() => Assert.False(PdfEnvelope.TemCabecalhoPdf(Ascii(B64)));
+
     [Fact] public void PlainPdf_NotWrapped() => Assert.False(PdfEnvelope.TryUnwrap(Pdf, out _));
     [Fact] public void QuotedBase64_Unwraps() { Assert.True(PdfEnvelope.TryUnwrap(Ascii("\"" + B64 + "\""), out var p)); Assert.Equal(Pdf, p); }
     [Fact] public void BareBase64_Unwraps() { Assert.True(PdfEnvelope.TryUnwrap(Ascii(B64), out var p)); Assert.Equal(Pdf, p); }

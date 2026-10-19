@@ -2220,7 +2220,75 @@ internal sealed class PdfEditor : IPdfEditor
             ? ReadJpegExifOrientationRotation(image)
             : 0;
 
-    public byte[] ImageToPdf(byte[] image)
+    public byte[] ImageToPdf(byte[] image) => ImagesToPdf([image]);
+
+    /// Abrir imagens (Task 1) — ver XML doc em Contract.cs. STREAMING (I3d da revisão): a sequência é
+    /// consumida 1 item por vez e cada página ANTERIOR é descarregada no stream de saída (`Flush(true)`,
+    /// imagem inclusa) antes de preparar a próxima — o pico de memória não cresce com o nº de páginas
+    /// (só a saída cresce). TUDO-OU-NADA mantido: qualquer exceção (da preparação, do iText ou da própria
+    /// sequência — o App decodifica quadros sob demanda) aborta e NADA é devolvido. O fechamento do
+    /// documento no caminho de erro é "melhor esforço" e engolido: com 0 páginas o iText lança "documento
+    /// sem páginas", que não pode mascarar a falha original. Com 1 imagem nenhuma página é descarregada
+    /// antes do fechamento — mesmos bytes que `ImageToPdf` sempre produziu.
+    public byte[] ImagesToPdf(IEnumerable<byte[]> images)
+    {
+        ArgumentNullException.ThrowIfNull(images);
+
+        using var output = new MemoryStream();
+        try
+        {
+            var doc = new PdfDocument(new PdfWriter(output));
+            try
+            {
+                PdfPage? previous = null;
+                foreach (var image in images)
+                {
+                    var p = PrepareImagePage(image);
+                    previous?.Flush(true);
+                    var page = doc.AddNewPage(new PageSize((float)p.CorrectedWidthPt, (float)p.CorrectedHeightPt));
+                    var canvas = new PdfCanvas(page);
+                    var localRect = new Rectangle(0, 0, (float)p.RawWidthPt, (float)p.RawHeightPt);
+                    if (p.Rotation == 0)
+                    {
+                        canvas.AddImageFittedIntoRectangle(p.Image, localRect, false);
+                    }
+                    else
+                    {
+                        var m = ComputeRotationMatrix(p.Rotation, p.RawWidthPt, p.RawHeightPt);
+                        canvas.SaveState();
+                        canvas.ConcatMatrix(m.A, m.B, m.C, m.D, m.E, m.F);
+                        canvas.AddImageFittedIntoRectangle(p.Image, localRect, false);
+                        canvas.RestoreState();
+                    }
+                    previous = page;
+                }
+                if (previous is null) throw new ArgumentException("Nenhuma imagem para converter.", nameof(images));
+            }
+            catch
+            {
+                try { doc.Close(); } catch { /* melhor esforço — ver XML doc acima */ }
+                throw;
+            }
+            doc.Close();
+        }
+        catch (ITextException ex) { throw WrapGeneric(ex); }
+        return output.ToArray();
+    }
+
+    public byte[] SvgToPdf(byte[] svg) => SvgConversion.ToPdf(svg);
+
+    public byte[] TextoParaPdf(string texto) => TextoConversion.TextoParaPdf(texto);
+
+    public byte[] CsvParaPdf(IReadOnlyList<IReadOnlyList<string>> linhas, bool temCabecalho, IReadOnlyList<string>? preambulo = null) =>
+        TextoConversion.CsvParaPdf(linhas, temCabecalho, preambulo);
+
+    public byte[] DocumentoFormatadoParaPdf(DocumentoFormatado documento) => DocumentoFormatadoConversion.ParaPdf(documento);
+
+    /// Uma página de imagem JÁ validada e dimensionada (núcleo de `ImageToPdf`, sem escrever nada).
+    private readonly record struct PreparedImagePage(
+        ImageData Image, double RawWidthPt, double RawHeightPt, double CorrectedWidthPt, double CorrectedHeightPt, int Rotation);
+
+    private PreparedImagePage PrepareImagePage(byte[] image)
     {
         if (!IsSupportedImage(image))
             throw new PdfEditingException(UnsupportedImageMessage);
@@ -2320,30 +2388,7 @@ internal sealed class PdfEditor : IPdfEditor
         double correctedWidthPt = swapDims ? rawHeightPt : rawWidthPt;
         double correctedHeightPt = swapDims ? rawWidthPt : rawHeightPt;
 
-        using var output = new MemoryStream();
-        try
-        {
-            using (var doc = new PdfDocument(new PdfWriter(output)))
-            {
-                var page = doc.AddNewPage(new PageSize((float)correctedWidthPt, (float)correctedHeightPt));
-                var canvas = new PdfCanvas(page);
-                var localRect = new Rectangle(0, 0, (float)rawWidthPt, (float)rawHeightPt);
-                if (rotation == 0)
-                {
-                    canvas.AddImageFittedIntoRectangle(imageData, localRect, false);
-                }
-                else
-                {
-                    var m = ComputeRotationMatrix(rotation, rawWidthPt, rawHeightPt);
-                    canvas.SaveState();
-                    canvas.ConcatMatrix(m.A, m.B, m.C, m.D, m.E, m.F);
-                    canvas.AddImageFittedIntoRectangle(imageData, localRect, false);
-                    canvas.RestoreState();
-                }
-            }
-        }
-        catch (ITextException ex) { throw WrapGeneric(ex); }
-        return output.ToArray();
+        return new PreparedImagePage(imageData, rawWidthPt, rawHeightPt, correctedWidthPt, correctedHeightPt, rotation);
     }
 
     /// Matriz `[a b c d e f]` (convenção PDF/`PdfCanvas.ConcatMatrix` — confirmado via XML doc de

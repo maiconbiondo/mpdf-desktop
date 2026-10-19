@@ -29,7 +29,7 @@
                     </Border>
                     <StackPanel VerticalAlignment="Center" Margin="11,0,0,0">
                         <TextBlock Text="Juntar documentos" Style="{StaticResource mPdf.Dialog.Titulo}"/>
-                        <TextBlock Text="Imagens são convertidas em PDF" Style="{StaticResource mPdf.Dialog.Subtitulo}"/>
+                        <TextBlock Text="Imagens, SVG, TXT, CSV e RTF são convertidos em PDF" Style="{StaticResource mPdf.Dialog.Subtitulo}"/>
                     </StackPanel>
                 </StackPanel>
             </Border>
@@ -83,22 +83,55 @@
                             <Setter Property="Margin" Value="0,0,0,6"/>
                             <Setter Property="Padding" Value="0"/>
                             <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+                            <Setter Property="ToolTip" Value="{Binding}"/>
                             <Setter Property="Template">
                                 <Setter.Value>
                                     <ControlTemplate TargetType="ListBoxItem">
                                         <Border x:Name="Bd" Background="Transparent" BorderBrush="{DynamicResource Cor.Borda}"
                                                 BorderThickness="1" CornerRadius="8" Padding="12,10" SnapsToDevicePixels="True">
-                                            <StackPanel Orientation="Horizontal">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
                                                 <TextBlock FontFamily="{DynamicResource Fonte.Phosphor}" FontSize="15"
                                                            Foreground="{DynamicResource Cor.TextoDesabilitado}" VerticalAlignment="Center"
                                                            Margin="0,0,11,0" Text="{icons:PhosphorIcon dots-six-vertical}"/>
-                                                <TextBlock FontFamily="{DynamicResource Fonte.Phosphor}" FontSize="17"
+                                                <TextBlock Grid.Column="1" FontFamily="{DynamicResource Fonte.Phosphor}" FontSize="17"
                                                            Foreground="{DynamicResource Cor.IconeAzul}" VerticalAlignment="Center"
                                                            Margin="0,0,11,0" Text="{icons:PhosphorIcon file-text}"/>
-                                                <TextBlock Text="{Binding Converter={StaticResource ImageFileLabelConverter}}"
-                                                           FontSize="12.5" Foreground="{DynamicResource Cor.TextoPrimario}"
-                                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                            </StackPanel>
+                                                <!-- Validação 6b: antes era "<caminho completo> (RTF)" num TextBlock só, e o corte
+                                                     da largura comia o rótulo. Agora: 1ª linha = nome do arquivo + rótulo do tipo
+                                                     numa coluna própria à direita (nunca cortado); 2ª linha = a pasta, a parte que
+                                                     encolhe com reticências. Caminho completo no tooltip da linha. -->
+                                                <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                                    <DockPanel LastChildFill="True">
+                                                        <TextBlock x:Name="Rotulo" DockPanel.Dock="Right" Margin="10,0,0,0"
+                                                                   Text="{Binding Converter={StaticResource ImageFileLabelConverter}, ConverterParameter=rotulo}"
+                                                                   FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"
+                                                                   Foreground="{DynamicResource Cor.IconeAzul}">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Style.Triggers>
+                                                                        <Trigger Property="Text" Value="">
+                                                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                                                        </Trigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
+                                                        <TextBlock x:Name="Nome"
+                                                                   Text="{Binding Converter={StaticResource ImageFileLabelConverter}, ConverterParameter=nome}"
+                                                                   FontSize="12.5" Foreground="{DynamicResource Cor.TextoPrimario}"
+                                                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                    </DockPanel>
+                                                    <TextBlock x:Name="Pasta" Margin="0,2,0,0"
+                                                               Text="{Binding Converter={StaticResource ImageFileLabelConverter}, ConverterParameter=pasta}"
+                                                               FontSize="11" Foreground="{DynamicResource Cor.TextoSecundario}"
+                                                               TextTrimming="CharacterEllipsis"/>
+                                                </StackPanel>
+                                            </Grid>
                                         </Border>
                                         <ControlTemplate.Triggers>
                                             <Trigger Property="IsMouseOver" Value="True">

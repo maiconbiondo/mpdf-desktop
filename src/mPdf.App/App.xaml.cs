@@ -139,7 +139,7 @@ public partial class App : Application
         // args[0] é ignorado (nunca tenta abrir algo que claramente não é PDF nem imagem). Uma imagem
         // forwardada aqui converte+abre pelo MESMO caminho que qualquer outra: `MainWindow.ViewModel.
         // OpenPath` (abaixo, e em `HandleExternalPathAsync`) já ramifica pra conversão sozinho — ver
-        // `ImageImport.IsImagePath`/`MainViewModel.OpenImageAsNewDocument`, testado no nível de VM
+        // `ImportacaoDeArquivos.TipoDe`/`MainViewModel.OpenConvertedAsNewDocument`, testado no nível de VM
         // (`MainViewModelTests`), nunca aqui (este arquivo não é testável headless — ver doc XML da
         // classe).
         string? argPath = e.Args.Length > 0 && IsSupportedOpenArgument(e.Args[0])
@@ -290,11 +290,22 @@ public partial class App : Application
         base.OnExit(e);
     }
 
-    /// Task 2 (Plano 7): PDF (critério ORIGINAL, Plano 6) OU imagem (`ImageImport.IsImagePath` — mesma
-    /// lista de extensões do filtro dos diálogos de arquivo, `.jpg`/`.jpeg`/`.png`). `static` — não
-    /// depende de estado nenhum da instância.
-    private static bool IsSupportedOpenArgument(string path) =>
-        path.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) || ImageImport.IsImagePath(path);
+    /// Task 2 (Plano 7) + Task 5 (plano 2026-10-17): PDF ou qualquer tipo convertível (imagem, SVG, TXT, CSV, RTF) —
+    /// o classificador ÚNICO `ImportacaoDeArquivos` (mesma tabela dos filtros dos diálogos). É o caminho do menu do
+    /// Explorer "Converter em PDF com mPDF" ("%1") e da associação .pdf. `internal static` — testável.
+    /// Task 6 + revisão final M13: extensão desconhecida passa se o argumento é um caminho COMPLETO (C:\..., \\srv\...)
+    /// — SEM ler o arquivo aqui (isto roda na thread da UI antes da janela existir; um compartilhamento inacessível
+    /// travava a abertura até o timeout do SMB). Quem decide é o `OpenPath`, fora da UI: conteúdo PDF abre; outro
+    /// conteúdo ou inexistente -> aviso pt-BR. "/assinar" e afins (não são caminho completo) continuam recusados.
+    internal static bool IsSupportedOpenArgument(string path) =>
+        ImportacaoDeArquivos.EhSuportado(path) || PareceCaminhoCompleto(path);
+
+    private static bool PareceCaminhoCompleto(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        try { return System.IO.Path.IsPathFullyQualified(path); }
+        catch (ArgumentException) { return false; }
+    }
 
     /// <summary>
     /// Rede (a) — ver doc XML da classe. `CrashLog.Append` roda SEMPRE, incondicionalmente (cada

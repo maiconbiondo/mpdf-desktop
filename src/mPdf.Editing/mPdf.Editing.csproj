@@ -37,6 +37,24 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Assets\sRGB2014.icc" />
+    <!-- Abrir textos (Task 3, 2026-10-17): TXT/CSV -> PDF com fonte monoespacada EMBUTIDA (acentos pt-BR, euro,
+         travessao, aspas curvas). DejaVu Sans Mono 2.35 (licenca Bitstream Vera + dominio publico, em
+         docs/licencas/LICENCA-DejaVu-Fonts.txt; vai no instalador por docs/licencas/* e no export publico por
+         git ls-files de src/ e docs/licencas/). Recurso do assembly: nada e lido de C:\Windows\Fonts. -->
+    <EmbeddedResource Include="Assets\Fonts\DejaVuSansMono.ttf" />
+    <EmbeddedResource Include="Assets\Fonts\DejaVuSansMono-Bold.ttf" />
+    <!-- Abrir textos (Task 4, 2026-10-17): RTF -> PDF. A familia do RTF e so uma dica: sans / serif / mono, com as
+         variantes REAIS de negrito e italico (mesma origem e licenca da Sans Mono acima). -->
+    <EmbeddedResource Include="Assets\Fonts\DejaVuSansMono-Oblique.ttf" />
+    <EmbeddedResource Include="Assets\Fonts\DejaVuSansMono-BoldOblique.ttf" />
+    <EmbeddedResource Include="Assets\Fonts\DejaVuSans.ttf" />
+    <EmbeddedResource Include="Assets\Fonts\DejaVuSans-Bold.ttf" />
+    <EmbeddedResource Include="Assets\Fonts\DejaVuSans-Oblique.ttf" />
+    <EmbeddedResource Include="Assets\Fonts\DejaVuSans-BoldOblique.ttf" />
+    <EmbeddedResource Include="Assets\Fonts\DejaVuSerif.ttf" />
+    <EmbeddedResource Include="Assets\Fonts\DejaVuSerif-Bold.ttf" />
+    <EmbeddedResource Include="Assets\Fonts\DejaVuSerif-Italic.ttf" />
+    <EmbeddedResource Include="Assets\Fonts\DejaVuSerif-BoldItalic.ttf" />
   </ItemGroup>
 
 </Project>

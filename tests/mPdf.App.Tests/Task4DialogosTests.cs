@@ -85,6 +85,7 @@ public class Task4DialogosTests
         d.Files.Add(@"C:\Documentos\Contrato de prestação.pdf");
         d.Files.Add(@"C:\Documentos\Anexo I.pdf");
         d.Files.Add(@"C:\Documentos\Assinatura digitalizada.png");
+        d.Files.Add(@"C:\Users\maria\Documentos\Departamento financeiro\Contratos de 2026\Fornecedores\carta.rtf");
         return d;
     });
 
@@ -113,6 +114,11 @@ public class Task4DialogosTests
             confirmCloseAllDocuments: () => true,
             startInstaller: _ => { },
             shutdown: () => { })));
+
+    // Validação 6b: prompt único ao fechar a janela com várias abas pendentes.
+    [Fact]
+    public void FecharVarios_Render() => RenderDialog("12-fechar-varios", () =>
+        new FecharVariosDialog(["foto.jpg", "Relatório de visitas.txt", "dados-ponto-e-virgula.csv", "contrato.pdf"]));
 
     private static void RenderDialog(string nome, Func<Window> build)
     {

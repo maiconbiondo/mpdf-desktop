@@ -113,16 +113,16 @@ public class ImageImportTests : IDisposable
         Assert.Equal(Fixtures.A4(), result);
     }
 
-    // ---- ReadOrConvertToPdf: usado por Juntar/Inserir, que misturam PDF e imagem na mesma lista --------
+    // ---- Juntar/Inserir misturam PDF e imagem na mesma lista: roteamento único (Task 5, ImportacaoDeArquivos) ----
 
     [Fact]
-    public void ReadOrConvertToPdf_PdfPath_ReadsRawBytes_NeverCallsImageToPdf()
+    public void ConvertePeloClassificador_PdfPath_ReadsRawBytes_NeverCallsImageToPdf()
     {
         var bytes = new byte[] { 5, 6, 7, 8 };
         var path = WriteFile("documento.pdf", bytes);
         var fake = new FakePdfEditor();
 
-        var result = ImageImport.ReadOrConvertToPdf(path, fake);
+        var result = ImportacaoDeArquivos.ConvertToPdf(path, fake).Pdf;
 
         Assert.Equal(bytes, result);
         Assert.Equal(0, fake.ImageToPdfCallCount);
@@ -130,13 +130,13 @@ public class ImageImportTests : IDisposable
     }
 
     [Fact]
-    public void ReadOrConvertToPdf_ImagePath_ConvertsViaEngine()
+    public void ConvertePeloClassificador_ImagePath_ConvertsViaEngine()
     {
         var bytes = new byte[] { 4, 2 };
         var path = WriteFile("foto.png", bytes);
         var fake = new FakePdfEditor { ImageToPdfResult = Fixtures.ThirtyPages() };
 
-        var result = ImageImport.ReadOrConvertToPdf(path, fake);
+        var result = ImportacaoDeArquivos.ConvertToPdf(path, fake).Pdf;
 
         Assert.Single(fake.ImageToPdfInputs);
         Assert.Equal(bytes, fake.ImageToPdfInputs[0]);

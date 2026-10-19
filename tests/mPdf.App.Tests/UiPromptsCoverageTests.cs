@@ -67,6 +67,9 @@ public class UiPromptsCoverageTests
         [("DocumentViewModel", "corrigirTextoDialog")] = "UiPrompts.CreateCorrigirTextoDialog",
         [("OrganizerViewModel", "dialogs")] = "UiPrompts.CreateFileDialog",
         [("OrganizerViewModel", "notifyInfo")] = "UiPrompts.NotifyInfo",
+        // Task 5 (abrir imagens/textos): aviso não bloqueante do Inserir (imagens do RTF descartadas). null cai no
+        // MESMO `_notifyInfo` acima (que já vem da seam UiPrompts.NotifyInfo) — nenhum default novo.
+        [("OrganizerViewModel", "avisoNaoBloqueante")] = "UiPrompts.NotifyInfo (via notifyInfo)",
         [("MainViewModel", "annotationDialog")] = "UiPrompts.CreateAnnotationDialog",
         [("MainViewModel", "notifyInfo")] = "UiPrompts.NotifyInfo",
         [("MainViewModel", "mergeDialog")] = "UiPrompts.CreateMergeDialog",

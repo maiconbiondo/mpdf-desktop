@@ -708,6 +708,65 @@ public interface IPdfEditor
     /// nomeando o motivo — a mensagem de "não é JPG/PNG válido" sempre NOMEIA os formatos suportados.
     byte[] ImageToPdf(byte[] image);
 
+    /// Abrir imagens (Task 1, 2026-10-17): N imagens JPG/PNG -> 1 PDF com 1 página POR IMAGEM, na ordem
+    /// da sequência (consumida UMA vez, página a página — o chamador pode produzir as imagens sob demanda) — cada página com exatamente as regras de `ImageToPdf` (tamanho pela DPI, piso, EXIF por
+    /// matriz, `/Rotate` 0, SMask, CMYK/teto de pixels recusados). Usado pelo App para TIFF de várias
+    /// páginas (cada quadro decodificado via WIC vira um PNG) e pelos demais formatos decodificados no App.
+    /// Nula -> `ArgumentNullException`; vazia -> `ArgumentException`; QUALQUER imagem inválida ->
+    /// `PdfEditingException` (mesmas mensagens de `ImageToPdf`); exceção lançada pela PRÓPRIA sequência sai
+    /// intacta. Em todos os casos nenhum PDF parcial é devolvido.
+    byte[] ImagesToPdf(IEnumerable<byte[]> images);
+
+    /// Abrir imagens (Task 2, 2026-10-17): SVG -> PDF VETORIAL de 1 página (formas e texto continuam vetor; o
+    /// texto é extraível). Tamanho da página: `width`/`height` absolutos do SVG (px a 96 dpi = 0,75 pt; pt, mm,
+    /// cm, in, pc, em); só um deles + `viewBox` -> o outro pela proporção do `viewBox`; só `viewBox` -> o
+    /// `viewBox` em px; nada disso (ou percentuais) -> A4 retrato. Página fora de 1..14.400 pt (o limite do
+    /// PDF, 200 polegadas) -> `PdfEditingException` pt-BR. SEGURANÇA: nenhum recurso externo é lido — nem
+    /// rede, nem arquivo local (imagens, CSS, fontes por URL); só `data:` URIs embutidas no próprio SVG; DTD
+    /// e entidades externas não são expandidas. Fontes: as 14 fontes-base do PDF (acentos pt-BR via
+    /// WinAnsi). Aceita .svgz (gzip) e a codificação da declaração XML (UTF-8/16, ISO-8859-1, windows-1252).
+    /// LIMITES (recusa pt-BR antes de converter): 20 MB (também depois de descompactar), 256 níveis de
+    /// aninhamento (contando os saltos de `<use>`), 200.000 elementos, 100.000 cópias por `<use>`, `<use>`
+    /// circular. Nulo -> `ArgumentNullException`; SVG inválido -> `PdfEditingException` pt-BR.
+    byte[] SvgToPdf(byte[] svg);
+
+    /// Abrir textos (Task 3, 2026-10-17): texto simples (já decodificado — ver `mPdf.Documents.DecodificacaoDeTexto`)
+    /// -> PDF A4 retrato, margens de 2 cm, DejaVu Sans Mono 10 pt EMBUTIDA (subconjunto; acentos pt-BR, €, –, “”),
+    /// 80 colunas x 60 linhas por página. Tabs expandidas até a próxima coluna múltipla de 8; linhas longas quebradas
+    /// por caractere na margem; `\f` (form feed) começa nova página (um `\f` no fim não gera página em branco);
+    /// CRLF/CR aceitos. Caracteres de controle e de formatação invisíveis são descartados; caracteres fora da fonte
+    /// viram U+FFFD (nunca exceção). O texto é extraível (cópia devolve o texto original, com as quebras de linha da
+    /// página). Texto vazio -> 1 página em branco. Mais de `LimitesDeTexto.MaxPaginasTexto` páginas ->
+    /// `PdfEditingException` pt-BR ANTES de desenhar. Nulo -> `ArgumentNullException`.
+    byte[] TextoParaPdf(string texto);
+
+    /// Abrir textos (Task 3, 2026-10-17): linhas de CSV (já lidas — ver `mPdf.Documents.LeitorCsv`) -> PDF com uma
+    /// TABELA: bordas finas, DejaVu Sans Mono (negrito no cabeçalho), cabeçalho (`temCabecalho`: a 1ª linha) repetido
+    /// em toda página. Largura das colunas pelo conteúdo (teto de 40 caracteres); cabe em A4 retrato a 9 pt -> retrato;
+    /// senão paisagem, reduzindo a fonte até 6 pt; ainda assim larga demais -> colunas proporcionais e o texto da célula
+    /// quebra. Larga demais até para o mínimo legível (8 caracteres por coluna a 6 pt) -> FAIXAS de colunas: a tabela é
+    /// desenhada por grupos de colunas consecutivas, a 1ª coluna repetida em toda faixa e o rótulo "Colunas 1–12 de 40
+    /// (faixa 1 de 4)" no topo de cada página. Colunas vazias no fim de todas as linhas são ignoradas. `preambulo`:
+    /// linhas de título do CSV (antes do cabeçalho), desenhadas acima da tabela só na 1ª página. Números no formato pt-BR (1.234,56; -5,00; (1.234,56); R$ 10,00; 12,5%) alinhados à direita (o
+    /// cabeçalho também, se a coluna toda é numérica). Linhas irregulares completadas. Desenho direto página a página (cada página é
+    /// descarregada; 50.000 linhas em ~2 s). Sem linhas (ou só linhas vazias) ->
+    /// `PdfEditingException` "o arquivo está vazio" (decisão: erro, não página de aviso). Acima de
+    /// `LimitesDeTexto.MaxLinhasCsv`/`MaxColunasCsv`/`MaxCaracteresPorCelulaCsv`/`MaxPaginasCsv` -> `PdfEditingException`
+    /// pt-BR. Nulo -> `ArgumentNullException`.
+    byte[] CsvParaPdf(IReadOnlyList<IReadOnlyList<string>> linhas, bool temCabecalho, IReadOnlyList<string>? preambulo = null);
+
+    /// Abrir textos (Task 4, 2026-10-17): documento formatado NEUTRO (o App o monta a partir do RTF) -> PDF por iText
+    /// Layout (parágrafos fluindo pelas páginas). Página = `documento.Pagina` (A4 com margens de 2,5 cm por padrão;
+    /// valores absurdos viram o limite). Fontes EMBUTIDAS (subconjunto, texto extraível): a família do trecho é só uma
+    /// dica, mapeada para DejaVu Sans / DejaVu Serif / DejaVu Sans Mono (ver `DocumentoFormatadoConversion`), com as
+    /// variantes REAIS de negrito e itálico; caractere fora da fonte escolhida usa a DejaVu Sans e, fora dela também,
+    /// o U+FFFD da fonte. Negrito, itálico, sublinhado, tachado, tamanho, cor, alinhamento, recuos, espaço antes/depois,
+    /// marcador de lista (recuo pendente), `\t` (tabulação) e `\n` (quebra de linha) dentro do trecho, quebra de página
+    /// antes do parágrafo. Documento sem parágrafos -> 1 página em branco. Acima de
+    /// `LimitesDeDocumentoFormatado` -> `PdfEditingException` pt-BR ("Não foi possível converter o documento: motivo";
+    /// parágrafos/caracteres conferidos ANTES de desenhar, páginas durante a paginação). Nulo -> `ArgumentNullException`.
+    byte[] DocumentoFormatadoParaPdf(DocumentoFormatado documento);
+
     /// Sniff por magic bytes (JPEG: `FF D8`; PNG: `89 50 4E 47`) — SEM decodificar a imagem, sem
     /// tocar iText — usado pela camada de App (Tasks 2-4 do Plano 7) pra filtrar/validar seleção de
     /// arquivo sem enxergar iText (mesmo espírito de `HasXfa`: detector de PRESENÇA da assinatura de
@@ -834,6 +893,77 @@ public interface IPdfEditor
 public static class PdfEditorFactory
 {
     public static IPdfEditor Create() => new PdfEditor();
+}
+
+/// Abrir textos (Task 3): limites de `TextoParaPdf`/`CsvParaPdf`. Os de CSV são os MESMOS números do leitor
+/// (`mPdf.Documents.LeitorCsv`), conferidos por teste no App.
+public static class LimitesDeTexto
+{
+    public const int MaxPaginasTexto = 5_000;
+    public const int MaxLinhasCsv = 100_000;
+    /// Revisão final M6: era 50. Acima do que cabe legível na paisagem, o CSV é paginado em FAIXAS de colunas.
+    public const int MaxColunasCsv = 200;
+    /// Revisão final M7: teto de páginas do PDF de um CSV (como o do TXT).
+    public const int MaxPaginasCsv = 5_000;
+    public const int MaxCaracteresPorCelulaCsv = 5_000;
+}
+
+// ---- Abrir textos, Task 4 (2026-10-17): documento formatado neutro (RTF -> PDF) ---------------------------------------
+
+public enum AlinhamentoDoParagrafo { Esquerda, Centro, Direita, Justificado }
+
+/// Trecho de texto com a mesma formatação. `Texto` pode ter `\t` (tabulação) e `\n` (quebra de linha sem novo
+/// parágrafo). `Familia` é o nome da fonte do documento de origem, só como DICA (o motor escolhe uma fonte embutida).
+/// `CorArgb`: 0xAARRGGBB (o alfa é ignorado).
+public sealed record TrechoFormatado(string Texto)
+{
+    public bool Negrito { get; init; }
+    public bool Italico { get; init; }
+    public bool Sublinhado { get; init; }
+    public bool Tachado { get; init; }
+    public float TamanhoPt { get; init; } = 12f;
+    public uint CorArgb { get; init; } = 0xFF000000;
+    public string? Familia { get; init; }
+}
+
+/// Parágrafo. Recuos e espaços em pontos. `Marcador` (lista: "•", "1.", "a.") é desenhado antes do texto com recuo
+/// pendente. `TamanhoPadraoPt` dá a altura de um parágrafo vazio. `QuebraDePaginaAntes`: começa numa página nova.
+public sealed record ParagrafoFormatado(IReadOnlyList<TrechoFormatado> Trechos)
+{
+    public AlinhamentoDoParagrafo Alinhamento { get; init; }
+    public float RecuoEsquerdoPt { get; init; }
+    public float RecuoDireitoPt { get; init; }
+    public float RecuoPrimeiraLinhaPt { get; init; }
+    public float EspacoAntesPt { get; init; }
+    public float EspacoDepoisPt { get; init; }
+    public string? Marcador { get; init; }
+    public bool QuebraDePaginaAntes { get; init; }
+    public float TamanhoPadraoPt { get; init; } = 12f;
+}
+
+/// Página e margens, em pontos.
+public sealed record PaginaFormatada(
+    float LarguraPt, float AlturaPt, float MargemEsquerdaPt, float MargemDireitaPt, float MargemSuperiorPt, float MargemInferiorPt)
+{
+    /// A4 retrato com margens de 2,5 cm — o padrão quando o documento de origem não diz.
+    public static PaginaFormatada A4 { get; } = new(595.28f, 841.89f, 70.87f, 70.87f, 70.87f, 70.87f);
+}
+
+/// Documento formatado. `ElementosDescartados` (imagens, objetos) e `TabelasAchatadas` são informativos — o que a
+/// leitura deixou de fora ou simplificou; o motor não os usa.
+public sealed record DocumentoFormatado(IReadOnlyList<ParagrafoFormatado> Paragrafos)
+{
+    public PaginaFormatada Pagina { get; init; } = PaginaFormatada.A4;
+    public int ElementosDescartados { get; init; }
+    public int TabelasAchatadas { get; init; }
+}
+
+/// Limites de `DocumentoFormatadoParaPdf` (o leitor de RTF do App para nos mesmos números de parágrafos/caracteres).
+public static class LimitesDeDocumentoFormatado
+{
+    public const int MaxParagrafos = 200_000;
+    public const int MaxCaracteres = 5_000_000;
+    public const int MaxPaginas = 3_000;
 }
 
 /// Canal de erro NEUTRO (revisão pós-M11): qualquer falha do iText ao processar o PDF (arquivo

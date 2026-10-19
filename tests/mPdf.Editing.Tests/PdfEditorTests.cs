@@ -2414,6 +2414,86 @@ public class PdfEditorTests
         Assert.True(g > red && g > b, $"região do quadrado opaco não saiu esverdeada: R={red} G={g} B={b}");
     }
 
+    // --- ImagesToPdf (abrir imagens, Task 1): N imagens -> 1 PDF com 1 página por imagem, NA ORDEM ---------
+
+    [Fact] // mesma régua de página de ImageToPdf (150x112.5pt e 75x75pt), cada página no tamanho da SUA imagem
+    public void ImagesToPdf_DuasImagens_DuasPaginasNaOrdem_CadaUmaNoSeuTamanho()
+    {
+        var pdf = Editor.ImagesToPdf([Fixtures.Foto(), Fixtures.Transparente()]);
+        using var r = new PdfDocumentRenderer(pdf);
+        Assert.Equal(2, r.PageCount);
+        Assert.Equal(150.0, r.GetPageSize(0).WidthPt, 0.5);
+        Assert.Equal(112.5, r.GetPageSize(0).HeightPt, 0.5);
+        Assert.Equal(75.0, r.GetPageSize(1).WidthPt, 0.5);
+        Assert.Equal(75.0, r.GetPageSize(1).HeightPt, 0.5);
+        var p0 = r.RenderPage(0, 1.0);
+        AssertCornerColor(p0, 5, 5, Red, JpegColorTolerance);
+        AssertCornerColor(p0, p0.WidthPx - 5, p0.HeightPx - 5, Yellow, JpegColorTolerance);
+        AssertCornerColor(r.RenderPage(1, 1.0), 18, 18, (255, 255, 255), 5); // SMask honrado também no lote
+    }
+
+    [Fact] // EXIF continua corrigido no caminho em lote (mesmo núcleo de ImageToPdf), /Rotate 0
+    public void ImagesToPdf_JpegComExif6_AbreEmPe_RotateZero()
+    {
+        var pdf = Editor.ImagesToPdf([Fixtures.FotoExif90()]);
+        using var r = new PdfDocumentRenderer(pdf);
+        Assert.Equal(150.0, r.GetPageSize(0).WidthPt, 0.5);
+        AssertCornerColor(r.RenderPage(0, 1.0), 5, 5, Red, JpegColorTolerance);
+        Assert.Equal(0, Assert.Single(RotacaoDasPaginas.Ler(pdf)));
+    }
+
+    /// Sequência PREGUIÇOSA que registra quantos itens já foram pedidos e pode falhar no item `falharEm`.
+    private static IEnumerable<byte[]> Sequencia(List<int> pedidos, int total, int falharEm = -1)
+    {
+        for (int i = 0; i < total; i++)
+        {
+            pedidos.Add(i);
+            if (i == falharEm) throw new InvalidOperationException("quadro ilegível");
+            yield return Fixtures.Foto();
+        }
+    }
+
+    [Fact] // I3d (revisão): o motor consome a sequência PÁGINA A PÁGINA (nunca exige a lista inteira em memória)
+    public void ImagesToPdf_SequenciaPreguicosa_ConsumidaUmaVez_UmaPaginaPorItem()
+    {
+        var pedidos = new List<int>();
+        var pdf = Editor.ImagesToPdf(Sequencia(pedidos, 4));
+        using var r = new PdfDocumentRenderer(pdf);
+        Assert.Equal(4, r.PageCount);
+        Assert.Equal([0, 1, 2, 3], pedidos);
+    }
+
+    [Fact] // tudo-ou-nada: falha no MEIO da sequência -> a exceção da fonte sai intacta e nenhum PDF é devolvido
+    public void ImagesToPdf_FalhaNoMeioDaSequencia_PropagaSemPdfParcial()
+    {
+        var pedidos = new List<int>();
+        var ex = Assert.Throws<InvalidOperationException>(() => Editor.ImagesToPdf(Sequencia(pedidos, 4, falharEm: 2)));
+        Assert.Equal("quadro ilegível", ex.Message);
+    }
+
+    [Fact] // falha no PRIMEIRO item (documento ainda sem páginas): a exceção da fonte não pode ser trocada pelo
+    // "documento sem páginas" que o iText lança ao fechar um PDF vazio
+    public void ImagesToPdf_FalhaNoPrimeiroItem_ExcecaoOriginal()
+    {
+        var ex = Assert.Throws<InvalidOperationException>(() => Editor.ImagesToPdf(Sequencia([], 2, falharEm: 0)));
+        Assert.Equal("quadro ilegível", ex.Message);
+    }
+
+    [Fact]
+    public void ImagesToPdf_ListaVaziaOuNula_ArgumentException()
+    {
+        Assert.Throws<ArgumentException>(() => Editor.ImagesToPdf([]));
+        Assert.Throws<ArgumentNullException>(() => Editor.ImagesToPdf(null!));
+    }
+
+    [Fact] // uma imagem ruim no lote -> recusa TIPADA do lote inteiro (nunca PDF parcial), mesma mensagem de ImageToPdf
+    public void ImagesToPdf_UmaImagemInvalida_PdfEditingExceptionNomeandoFormatos()
+    {
+        var ex = Assert.Throws<PdfEditingException>(() =>
+            Editor.ImagesToPdf([Fixtures.Foto(), new byte[] { 0x42, 0x4D, 0x00, 0x00 }]));
+        Assert.Contains("JPG", ex.Message);
+    }
+
     [Theory]
     [InlineData(new byte[] { 0x42, 0x4D, 0x00, 0x00 })] // BMP
     [InlineData(new byte[] { 0x47, 0x49, 0x46, 0x38 })] // GIF
