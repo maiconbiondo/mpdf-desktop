@@ -26,13 +26,33 @@ internal sealed class PdfPrintPaginator : DocumentPaginator, IDisposable
     private readonly int[] _pageIndices; // páginas 0-based incluídas, na ordem de impressão
 
     public PdfPrintPaginator(DocumentSession session, double dpi, PageRange? range)
+        : this(session, dpi, total => range is { } r ? ResolveRange(r, total) : Enumerable.Range(0, total).ToArray())
+    {
+    }
+
+    /// feat/impressao-paginas: LISTA ORDENADA de páginas 0-based (a seleção "1, 3, 5-8" do diálogo, já
+    /// filtrada por Ímpares/Pares) em vez de um intervalo único. Fábrica em vez de um 2º construtor
+    /// público: `new PdfPrintPaginator(s, dpi, null)` (chamadores e testes antigos) ficaria AMBÍGUO entre
+    /// `PageRange?` e uma lista. Índice fora do documento é descartado; a ordem (e uma repetição, se o
+    /// chamador quiser) é respeitada.
+    internal static PdfPrintPaginator ParaPaginas(DocumentSession session, double dpi, IReadOnlyList<int> paginas) =>
+        new(session, dpi, total => FiltrarPaginas(paginas, total));
+
+    private PdfPrintPaginator(DocumentSession session, double dpi, Func<int, int[]> resolverPaginas)
     {
         _renderer = new PdfDocumentRenderer(session.Snapshot);
         _scale = dpi / 72.0;
-
-        int total = _renderer.PageCount;
-        _pageIndices = range is { } r ? ResolveRange(r, total) : Enumerable.Range(0, total).ToArray();
+        _pageIndices = resolverPaginas(_renderer.PageCount);
     }
+
+    internal static int[] FiltrarPaginas(IReadOnlyList<int> paginas, int total) =>
+        paginas.Where(i => i >= 0 && i < total).ToArray();
+
+    /// Páginas-fonte (0-based) na ordem de impressão — `GetPage(n)` desenha `PaginasFonte[n]`.
+    internal IReadOnlyList<int> PaginasFonte => _pageIndices;
+
+    /// Página-fonte (0-based, do PDF) que `GetPage(pageNumber)` desenha. O próprio `GetPage` usa isto.
+    internal int PaginaFonte(int pageNumber) => _pageIndices[pageNumber];
 
     // PageRange é 1-based (contrato do WPF: PrintDialog.PageRange/PageFrom/PageTo) — recorta pra
     // dentro de [1, total] ANTES de converter pro índice 0-based, pra um PageFrom/PageTo fora dos
@@ -62,7 +82,7 @@ internal sealed class PdfPrintPaginator : DocumentPaginator, IDisposable
     /// puro em `PrintService.ComputePlacement`, testável sem impressora/paginator nenhum.
     public override DocumentPage GetPage(int pageNumber)
     {
-        int pdfIndex = _pageIndices[pageNumber];
+        int pdfIndex = PaginaFonte(pageNumber);
         var rendered = _renderer.RenderPage(pdfIndex, _scale);
         // Task 2 (Plano 9): 96 fixo -- a impressão já trata DPI explicitamente por FORA da tag do
         // BitmapSource: o `Image` abaixo recebe Width/Height calculados em `placement` (pontos de

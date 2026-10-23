@@ -571,6 +571,26 @@ public class MainViewModelTests : IDisposable
         Assert.True(vm.SaveAsCommand.CanExecute(null));
     }
 
+    // Revisão impressao-paginas (I-1): o diálogo de impressão congela a lista de páginas ao abrir — abrir
+    // com uma edição em voo (que aplica DEPOIS, com o diálogo aberto) imprimiria as páginas erradas.
+    [Fact]
+    public async Task PrintCommand_FalseWhileEditInFlight_ENotifica()
+    {
+        var vm = VmFull();
+        await vm.OpenPath(Path.Combine(Fixtures.Root, "fixture-a4.pdf"));
+        var doc = vm.SelectedDocument!;
+        Assert.True(vm.PrintCommand.CanExecute(null));
+        int avisos = 0;
+        vm.PrintCommand.CanExecuteChanged += (_, _) => avisos++;
+
+        Assert.True(doc.Session.TryBeginEdit());
+        try { Assert.False(vm.PrintCommand.CanExecute(null)); }
+        finally { doc.Session.EndEdit(); }
+
+        Assert.True(vm.PrintCommand.CanExecute(null));
+        Assert.True(avisos >= 2);
+    }
+
     // ---- Task 3 (Plano 3a): SaveAsCommand ----------------------------------------------------------
 
     [Fact] // diálogo cancelado (null) -> FilePath não muda, nada é escrito

@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:icons="clr-namespace:mPdf.App.Icons"
-        Title="Impressão avançada" Height="548" Width="860" MinHeight="430" MinWidth="720" WindowStartupLocation="CenterOwner"
+        Title="Impressão avançada" Height="660" Width="860" MinHeight="430" MinWidth="720" WindowStartupLocation="CenterOwner"
         ResizeMode="CanResize" ShowInTaskbar="False" WindowStyle="None" AllowsTransparency="True"
         Background="Transparent" FontFamily="{DynamicResource Fonte.Inter}">
     <Window.Resources>
@@ -214,7 +214,7 @@
                     <!-- Ações -->
                     <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
                         <Button Content="Cancelar" Margin="0,0,7,0" Padding="11,5" FontSize="12" IsCancel="True" Style="{StaticResource mPdf.Button.DialogCancelar}"/>
-                        <Button Click="SalvarPdf_Click" Margin="0,0,7,0" Padding="11,5" FontSize="12" ToolTip="Aplicar a imposição e salvar como um novo PDF" Style="{StaticResource mPdf.Button.DialogNeutro}">
+                        <Button x:Name="BtnSalvarPdf" Click="SalvarPdf_Click" Margin="0,0,7,0" Padding="11,5" FontSize="12" ToolTip="Aplicar a imposição e salvar como um novo PDF" Style="{StaticResource mPdf.Button.DialogNeutro}">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock FontFamily="{DynamicResource Fonte.Phosphor}" FontSize="12" VerticalAlignment="Center" Margin="0,0,5,0" Text="{icons:PhosphorIcon floppy-disk}"/>
                                 <TextBlock Text="Salvar PDF" VerticalAlignment="Center"/>
@@ -239,8 +239,38 @@
 
                 <!-- Opções — desenhadas pra CABER sem rolagem; ScrollViewer só protege telas minúsculas
                      (Auto: sem barra quando cabe). -->
-                <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto">
+                <ScrollViewer x:Name="OpcoesScroll" Grid.Column="0" VerticalScrollBarVisibility="Auto">
                 <StackPanel Margin="18,14,18,10">
+                    <!-- Páginas (feat/impressao-paginas): NO TOPO, sempre à vista sem rolar. Todas / Página atual /
+                         Personalizado ("1, 3, 5-8"), mensagem de validação logo abaixo da caixa, filtro
+                         Ímpares/Pares/Ambas (número real da página) e o resumo "6 páginas → 3 folhas". -->
+                    <StackPanel x:Name="PainelPaginas" Margin="0,0,0,12">
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                            <TextBlock Style="{StaticResource SecaoIcone}" Text="{icons:PhosphorIcon file-text}"/>
+                            <TextBlock Text="Páginas" Style="{StaticResource mPdf.Dialog.LabelForte}"/>
+                        </StackPanel>
+                        <UniformGrid Columns="3">
+                            <RadioButton x:Name="RadTodas" Content="Todas" GroupName="Paginas" IsChecked="True" Checked="Paginas_Alterado" Margin="0,0,3,0" Style="{StaticResource SegC}"/>
+                            <RadioButton x:Name="RadAtual" Content="Página atual" GroupName="Paginas" Checked="Paginas_Alterado" Margin="0,0,3,0" Style="{StaticResource SegC}"/>
+                            <RadioButton x:Name="RadPersonalizado" Content="Personalizado" GroupName="Paginas" Checked="Paginas_Alterado" Style="{StaticResource SegC}"/>
+                        </UniformGrid>
+                        <TextBox x:Name="TxtPaginas" Margin="0,6,0,0" Height="28" Padding="8,0" VerticalContentAlignment="Center"
+                                 Visibility="Collapsed" Style="{StaticResource mPdf.Input}" TextChanged="Paginas_Digitou" LostFocus="Paginas_SaiuDaCaixa"
+                                 AutomationProperties.Name="Páginas a imprimir"
+                                 AutomationProperties.HelpText="Números e intervalos separados por vírgula, como 1, 3, 5-8"
+                                 ToolTip="Números e intervalos separados por vírgula, como 1, 3, 5-8"/>
+                        <TextBlock x:Name="TxtErroPaginas" Margin="0,5,0,0" FontSize="11.5" TextWrapping="Wrap"
+                                   Foreground="{DynamicResource Cor.Erro}" Visibility="Collapsed"
+                                   AutomationProperties.LiveSetting="Polite"/>
+                        <UniformGrid x:Name="PainelParidade" Columns="3" Margin="0,6,0,0"
+                                     ToolTip="Filtra pelo número real da página, depois da seleção">
+                            <RadioButton x:Name="RadImpares" Content="Ímpares" GroupName="Paridade" Checked="Opcao_Alterada" Margin="0,0,3,0" Style="{StaticResource SegC}"/>
+                            <RadioButton x:Name="RadPares" Content="Pares" GroupName="Paridade" Checked="Opcao_Alterada" Margin="0,0,3,0" Style="{StaticResource SegC}"/>
+                            <RadioButton x:Name="RadAmbas" Content="Ambas" GroupName="Paridade" IsChecked="True" Checked="Opcao_Alterada" Style="{StaticResource SegC}"/>
+                        </UniformGrid>
+                        <TextBlock x:Name="LblResumo" Margin="0,6,0,0" FontSize="11.5" Foreground="{DynamicResource Cor.TextoSecundario}"/>
+                    </StackPanel>
+
                     <!-- Páginas por folha -->
                     <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
                         <TextBlock Style="{StaticResource SecaoIcone}" Text="{icons:PhosphorIcon squares-four}"/>
@@ -313,30 +343,12 @@
                         </StackPanel>
                     </CheckBox>
 
-                    <!-- Cópias + Intervalo (linha compacta) -->
-                    <Grid Margin="0,0,0,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Grid.Column="0" Margin="0,0,14,0">
-                            <TextBlock Text="Cópias" Style="{StaticResource mPdf.Dialog.LabelForte}" Margin="0,0,0,5"/>
-                            <TextBox x:Name="TxtCopias" Text="1" Width="56" Height="26" Padding="6,0" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" HorizontalAlignment="Left" Style="{StaticResource mPdf.Input}"/>
-                        </StackPanel>
-                        <StackPanel Grid.Column="1">
-                            <TextBlock Text="Intervalo" Style="{StaticResource mPdf.Dialog.LabelForte}" Margin="0,0,0,5"/>
-                            <UniformGrid Columns="2">
-                                <RadioButton x:Name="RadTodas" Content="Todas" GroupName="Range" IsChecked="True" Checked="Range_Alterado" Margin="0,0,3,0" Style="{StaticResource SegC}"/>
-                                <RadioButton x:Name="RadIntervalo" Content="Intervalo" GroupName="Range" Checked="Range_Alterado" Style="{StaticResource SegC}"/>
-                            </UniformGrid>
-                            <StackPanel x:Name="PainelIntervalo" Orientation="Horizontal" Margin="0,6,0,0" Visibility="Collapsed">
-                                <TextBlock Text="de" VerticalAlignment="Center" Margin="0,0,6,0" Foreground="{DynamicResource Cor.TextoSecundario}"/>
-                                <TextBox x:Name="TxtDe" Text="1" Width="50" Height="26" Padding="6,0" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" Style="{StaticResource mPdf.Input}" TextChanged="Opcao_Alterada"/>
-                                <TextBlock Text="até" VerticalAlignment="Center" Margin="8,0,6,0" Foreground="{DynamicResource Cor.TextoSecundario}"/>
-                                <TextBox x:Name="TxtAte" Text="1" Width="50" Height="26" Padding="6,0" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" Style="{StaticResource mPdf.Input}" TextChanged="Opcao_Alterada"/>
-                            </StackPanel>
-                        </StackPanel>
-                    </Grid>
+                    <!-- Cópias (o resumo do bloco Páginas conta POR CÓPIA) -->
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="Cópias" Style="{StaticResource mPdf.Dialog.LabelForte}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                        <TextBox x:Name="TxtCopias" Text="1" Width="56" Height="26" Padding="6,0" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" Style="{StaticResource mPdf.Input}" TextChanged="Copias_Alteradas"
+                                 AutomationProperties.Name="Cópias"/>
+                    </StackPanel>
 
                     <!-- Aviso (documento com anotações/assinaturas): o "Salvar PDF" não as leva (ImposicaoAviso) -->
                     <Grid x:Name="PainelAvisoImposicao" Margin="0,14,0,0" Visibility="Collapsed">

@@ -81,13 +81,27 @@ public static class PrintService
         return Fallback;
     }
 
+    /// feat/impressao-paginas: o que o diálogo precisa saber do documento.
+    /// - "Página atual" (0-based): no leitor, `CurrentPage`. Com o ORGANIZADOR aberto e UMA página
+    ///   selecionada, é ela (revisão I-2: `CurrentPage` não acompanha os cliques do organizador — só muda
+    ///   quando ele fecha). Sem seleção ou com várias, cai na página do leitor.
+    /// - Seleção (0-based, crescente): as páginas selecionadas no organizador; `null` com ele fechado (a
+    ///   barra de miniaturas não tem seleção múltipla, só a página corrente).
+    internal static (int paginaAtual, IReadOnlyList<int>? selecionadas) ContextoDe(DocumentViewModel document)
+    {
+        var selecionadas = document.IsOrganizerOpen ? document.Organizer?.SelectedIndexes : null;
+        int atual = selecionadas is { Count: 1 } ? selecionadas[0] : Math.Max(0, document.CurrentPage - 1);
+        return (atual, selecionadas);
+    }
+
     /// Plano 25 (Task 2b): abre o DIÁLOGO DE IMPRESSÃO AVANÇADA (N-up, livreto, escala, orientação,
-    /// borda, intervalo, cópias, com pré-visualização ao vivo). O diálogo cuida do picker de impressora
+    /// borda, seleção de páginas, cópias, com pré-visualização ao vivo). O diálogo cuida do picker de impressora
     /// (reusa o PrintDialog nativo), da prévia e da impressão via `ImposedPrintPaginator`. A lógica
     /// testável (dpi, imposição, posicionamento) fica em `ResolveDpi`/`Imposicao`/`ComputePlacement`.
     public static void Print(DocumentViewModel document)
     {
-        var dlg = new Views.DialogoImpressao(document.Session, document.Title);
+        var (paginaAtual, selecionadas) = ContextoDe(document);
+        var dlg = new Views.DialogoImpressao(document.Session, document.Title, paginaAtual, selecionadas);
         var principal = Application.Current?.MainWindow;
         if (principal is not null && !ReferenceEquals(principal, dlg)) dlg.Owner = principal;
         dlg.ShowDialog();

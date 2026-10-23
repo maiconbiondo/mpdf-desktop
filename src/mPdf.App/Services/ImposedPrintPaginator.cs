@@ -4,6 +4,7 @@ using System.Windows.Documents;
 using System.Windows.Media;
 using mPdf.App.Rendering;
 using mPdf.Documents;
+using mPdf.Editing;
 using mPdf.Rendering;
 
 namespace mPdf.App.Services;
@@ -32,13 +33,29 @@ internal sealed class ImposedPrintPaginator : DocumentPaginator, IDisposable
     private Size _pageSize;
 
     public ImposedPrintPaginator(DocumentSession session, LayoutImpressao layout, double dpi, PageRange? range)
+        : this(session.Snapshot, layout, dpi, total => range is { } r ? ResolveRange(r, total) : Enumerable.Range(0, total).ToArray())
     {
-        _renderer = new PdfDocumentRenderer(session.Snapshot);
+    }
+
+    /// feat/impressao-paginas: imprime uma LISTA ORDENADA de páginas 0-based (seleção do diálogo). A
+    /// imposição trata a lista como o documento: N-up enche as folhas NA ORDEM da lista, e o LIVRETO
+    /// impõe SÓ o subconjunto (completado com brancas até múltiplo de 4) — decisão registrada: imprimir
+    /// "5-12" em livreto dá um livreto das páginas 5-12, não o livreto do documento com folhas puladas.
+    /// Fábrica pelo mesmo motivo de `PdfPrintPaginator.ParaPaginas` (`null` posicional ficaria ambíguo).
+    internal static ImposedPrintPaginator ParaPaginas(DocumentSession session, LayoutImpressao layout, double dpi, IReadOnlyList<int> paginas) =>
+        ParaPaginas(session.Snapshot, layout, dpi, paginas);
+
+    /// Mesma coisa sobre um snapshot FIXO (o diálogo de impressão guarda o da abertura — revisão I-1).
+    internal static ImposedPrintPaginator ParaPaginas(byte[] snapshot, LayoutImpressao layout, double dpi, IReadOnlyList<int> paginas) =>
+        new(snapshot, layout, dpi, total => PdfPrintPaginator.FiltrarPaginas(paginas, total));
+
+    private ImposedPrintPaginator(byte[] snapshot, LayoutImpressao layout, double dpi, Func<int, int[]> resolverPaginas)
+    {
+        _renderer = new PdfDocumentRenderer(snapshot);
         _layout = layout;
         _dpi = dpi;
 
-        int total = _renderer.PageCount;
-        _pageIndices = range is { } r ? ResolveRange(r, total) : Enumerable.Range(0, total).ToArray();
+        _pageIndices = resolverPaginas(_renderer.PageCount);
         _tamanhosPt = _pageIndices.Select(i =>
         {
             var s = _renderer.GetPageSize(i);
@@ -57,7 +74,7 @@ internal sealed class ImposedPrintPaginator : DocumentPaginator, IDisposable
 
     /// Folhas físicas (independe do tamanho do papel): livreto = padded(múltiplo de 4)/2 faces; N-up =
     /// teto(páginas / NUp).
-    private static int ContarFolhas(int nPaginas, LayoutImpressao layout)
+    internal static int ContarFolhas(int nPaginas, LayoutImpressao layout)
     {
         if (nPaginas == 0) return 0;
         if (layout.Livreto) { int padded = ((nPaginas + 3) / 4) * 4; return padded / 2; }
@@ -88,6 +105,31 @@ internal sealed class ImposedPrintPaginator : DocumentPaginator, IDisposable
         return _colocacoes;
     }
 
+    /// Páginas-fonte (0-based, do PDF) que a folha `folha` recebe, na ordem das células; -1 = célula em
+    /// branco (padding do livreto). Mesmo mapeamento que `GetPage` desenha (lista -> PDF via `_pageIndices`).
+    internal IReadOnlyList<int> PaginasDaFolha(int folha) =>
+        Colocacoes().Where(c => c.Folha == folha).Select(Fonte).ToList();
+
+    // Posição na lista -> página do PDF (0-based); -1 = branca do livreto. ÚNICO ponto onde a imposição
+    // (que só conhece posições) vira página do documento — impressão, prévia e Salvar PDF passam por aqui.
+    private int Fonte(Colocacao c) => c.PaginaFonte < 0 ? -1 : _pageIndices[c.PaginaFonte];
+
+    /// Colocações da impressão já com a página do PDF — em DIPs (folha = `PageSize`), apesar dos nomes *Pt
+    /// do record. Testes comparam com
+    /// `ColocacoesPdf` (revisão I-3).
+    internal IReadOnlyList<ColocacaoFolha> ColocacoesImpressao() =>
+        Colocacoes().Select(c => new ColocacaoFolha(c.Folha, Fonte(c), c.X, c.Y, c.Largura, c.Altura, c.Rotacao)).ToList();
+
+    /// Revisão I-3: a imposição do "Salvar PDF" sai DAQUI — mesma lista, mesmos tamanhos por posição
+    /// (`_tamanhosPt`), mesma ordem/livreto/rotação da impressão — só que em PONTOS (unidade do PDF), numa
+    /// folha `folhaLarguraPt`×`folhaAlturaPt`. Antes era uma 2ª implementação no diálogo.
+    internal IReadOnlyList<ColocacaoFolha> ColocacoesPdf(double folhaLarguraPt, double folhaAlturaPt)
+    {
+        if (_pageIndices.Length == 0 || folhaLarguraPt <= 0 || folhaAlturaPt <= 0) return [];
+        var col = Imposicao.Calcular(new TamanhoPt(folhaLarguraPt, folhaAlturaPt), _tamanhosPt, _layout);
+        return col.Select(c => new ColocacaoFolha(c.Folha, Fonte(c), c.X, c.Y, c.Largura, c.Altura, c.Rotacao)).ToList();
+    }
+
     public override DocumentPage GetPage(int pageNumber)
     {
         var colocacoes = Colocacoes();
@@ -109,7 +151,7 @@ internal sealed class ImposedPrintPaginator : DocumentPaginator, IDisposable
 
     private void DesenharPagina(DrawingContext dc, Colocacao c, Pen? borda)
     {
-        int pdfIndex = _pageIndices[c.PaginaFonte];
+        int pdfIndex = Fonte(c);
         var tam = _tamanhosPt[c.PaginaFonte];
 
         // Resolução de render casada com o tamanho FINAL na folha (pela aresta MAIOR, proporção já

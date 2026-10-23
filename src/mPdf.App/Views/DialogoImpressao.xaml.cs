@@ -16,7 +16,7 @@ using mPdf.Rendering;
 namespace mPdf.App.Views;
 
 /// Plano 25 (Task 2b): diálogo de impressão avançada estilo Adobe — N-up, livreto, escala, orientação,
-/// borda, intervalo, cópias, com PRÉ-VISUALIZAÇÃO ao vivo da folha imposta. Toda a matemática/desenho
+/// borda, páginas (Todas/Página atual/Personalizado + Ímpares/Pares), cópias, com PRÉ-VISUALIZAÇÃO ao vivo da folha imposta. Toda a matemática/desenho
 /// vive em `Imposicao` (Task 1) + `ImposedPrintPaginator` (Task 2a); este arquivo é só a UI: lê os
 /// controles -> `LayoutImpressao`, rende a folha atual pra prévia (dpi baixo) e imprime na impressora
 /// escolhida (dpi da impressora). O picker de impressora reusa o `PrintDialog` nativo (bem estilizado),
@@ -24,6 +24,10 @@ namespace mPdf.App.Views;
 public partial class DialogoImpressao : Window
 {
     private readonly DocumentSession _session;
+    // Revisão I-1: o documento como estava ao ABRIR o diálogo. Seleção, prévia, impressão e Salvar PDF usam
+    // SÓ este snapshot (Session.Snapshot é trocado por um byte[] novo a cada edição; este nunca muda), então
+    // uma edição que aplique com o diálogo aberto não desalinha as páginas validadas das impressas.
+    private readonly byte[] _snapshot;
     private readonly string _titulo;
     private readonly DispatcherTimer _debounce;
     private PrintQueue? _queue;
@@ -36,14 +40,26 @@ public partial class DialogoImpressao : Window
     private bool _ajustarZoom = true;  // true = recalcula p/ caber na janela a cada mudança de tamanho
     private Size _folhaAtualSize;      // tamanho (DIPs) da folha atualmente na prévia
     private bool _percentAtivo;        // escala percentual ativa (a caixa de % é a 4ª opção)
-    private readonly List<(double w, double h)> _pageSizesPt = new(); // tamanho (pt) de cada página do PDF
     private LocalPrintServer? _server;                                 // mantido vivo (as PrintQueue dependem dele)
     private readonly Dictionary<string, PrintQueue> _filas = new();    // nome -> fila de impressão
+    private readonly int? _paginaAtual;                                // 0-based, página à vista no leitor; null = sem leitor (Explorer)
+    private ResultadoSelecao _selecao = new([], null);                 // bloco Páginas resolvido (ordem de impressão)
 
-    public DialogoImpressao(DocumentSession session, string titulo)
+    /// `paginaAtual` (0-based) alimenta "Página atual"; `paginasSelecionadas` (0-based, do organizador)
+    /// pré-preenche o Personalizado quando tem 2+ páginas (ver `SelecaoPaginas.TextoDaSelecao`).
+    public DialogoImpressao(DocumentSession session, string titulo, int? paginaAtual = null, IReadOnlyList<int>? paginasSelecionadas = null)
+        : this(session, titulo, paginaAtual, paginasSelecionadas, listarImpressoras: true)
+    {
+    }
+
+    /// `listarImpressoras: false` = testes/sondas: não enumera as filas do Windows (impressora de rede
+    /// offline deixa a enumeração lenta) e nunca imprime.
+    internal DialogoImpressao(DocumentSession session, string titulo, int? paginaAtual, IReadOnlyList<int>? paginasSelecionadas, bool listarImpressoras)
     {
         _session = session;
+        _snapshot = session.Snapshot;
         _titulo = titulo;
+        _paginaAtual = paginaAtual;
         _ticket = new PrintTicket();
         _papelRetrato = new Size(794, 1123); // A4 em DIPs (fallback)
         InitializeComponent();
@@ -56,23 +72,37 @@ public partial class DialogoImpressao : Window
 
         try
         {
-            using var r = new PdfDocumentRenderer(_session.Snapshot);
+            using var r = new PdfDocumentRenderer(_snapshot);
             _totalPaginas = Math.Max(1, r.PageCount);
-            for (int i = 0; i < r.PageCount; i++) { var s = r.GetPageSize(i); _pageSizesPt.Add((s.WidthPt, s.HeightPt)); }
         }
         catch { _totalPaginas = 1; }
-        TxtAte.Text = _totalPaginas.ToString();
+
+        // Sem leitor (Explorer, /printadv) não há "página atual": o segmento fica desabilitado (revisão M-2).
+        if (_paginaAtual is null)
+        {
+            RadAtual.IsEnabled = false;
+            RadAtual.ToolTip = "Disponível ao imprimir de um documento aberto no mPDF";
+            ToolTipService.SetShowOnDisabled(RadAtual, true);
+        }
+
+        // Páginas selecionadas no organizador (2+) -> Personalizado já preenchido ("2-4, 7").
+        if (SelecaoPaginas.TextoDaSelecao(paginasSelecionadas) is { } texto)
+        {
+            TxtPaginas.Text = texto;
+            RadPersonalizado.IsChecked = true;
+        }
 
         // "Salvar PDF" (imposição) não leva anotações/campos/assinaturas — avisa quando o documento tem algum.
         // Revisão F2 (A9): calculado FORA da UI thread (parse do documento inteiro); o painel aparece quando chega.
-        AvisoImposicaoCarregado = CarregarAvisoImposicaoAsync(_session.Snapshot);
+        AvisoImposicaoCarregado = CarregarAvisoImposicaoAsync(_snapshot);
 
-        InicializarImpressora();
+        if (listarImpressoras) InicializarImpressora();
 
         _debounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
         _debounce.Tick += (_, _) => { _debounce.Stop(); AtualizarPrevia(); };
 
         _carregado = true;
+        AtualizarSelecao();
         AtualizarPrevia();
 
         // Recalcula o "ajustar" DEPOIS do layout final da janela (no ctor o viewport ainda é 0/parcial,
@@ -229,15 +259,97 @@ public partial class DialogoImpressao : Window
         TxtPercent.Foreground = (Brush)FindResource(ativo ? "Cor.Primaria" : "Cor.TextoPrimario");
     }
 
-    private void Range_Alterado(object sender, RoutedEventArgs e)
+    // Revisão M-4: a caixa vazia mostra a dica em cor neutra até o usuário digitar ou sair dela; só então o
+    // erro fica vermelho. Imprimir continua desabilitado com a caixa vazia de qualquer jeito.
+    private bool _paginasTocadas;
+
+    private void Paginas_Digitou(object sender, TextChangedEventArgs e)
     {
-        if (PainelIntervalo is not null) PainelIntervalo.Visibility = RadIntervalo.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        if (!_carregado) return;
+        _paginasTocadas = true;
         AgendarPrevia();
+    }
+
+    private void Paginas_SaiuDaCaixa(object sender, RoutedEventArgs e)
+    {
+        if (!_carregado || _paginasTocadas) return;
+        _paginasTocadas = true;
+        AtualizarSelecao();
+    }
+
+    // Revisão I-4: Cópias muda só o resumo — sem refazer a prévia (re-render do documento) nem voltar à folha 1.
+    private void Copias_Alteradas(object sender, TextChangedEventArgs e)
+    {
+        if (_carregado) AtualizarSelecao();
+    }
+
+    /// Testes: há uma prévia agendada no debounce.
+    internal bool PreviaAgendada => _debounce.IsEnabled;
+
+    private void Paginas_Alterado(object sender, RoutedEventArgs e)
+    {
+        if (!_carregado) return;
+        AgendarPrevia();
+        if (RadPersonalizado.IsChecked == true && IsLoaded) { TxtPaginas.Focus(); TxtPaginas.SelectAll(); }
+    }
+
+    // ---- bloco Páginas ----
+    /// Páginas que serão impressas (0-based, ordem de impressão) — vazio enquanto a entrada é inválida.
+    internal IReadOnlyList<int> PaginasSelecionadas => _selecao.Paginas;
+
+    /// Páginas-fonte (0-based) da folha à vista na prévia, na ordem das células (-1 = branca do livreto).
+    internal IReadOnlyList<int> PaginasDaPrevia { get; private set; } = [];
+
+    /// Testes: roda a prévia já (sem esperar o debounce).
+    internal void AtualizarPreviaAgora() { _debounce.Stop(); AtualizarPrevia(); }
+
+    private ModoPaginas LerModo() =>
+        RadAtual.IsChecked == true ? ModoPaginas.Atual
+        : RadPersonalizado.IsChecked == true ? ModoPaginas.Personalizado
+        : ModoPaginas.Todas;
+
+    private Paridade LerParidade() =>
+        RadImpares.IsChecked == true ? Paridade.Impares
+        : RadPares.IsChecked == true ? Paridade.Pares
+        : Paridade.Ambas;
+
+    private int LerCopias() => int.TryParse(TxtCopias.Text, out var c) ? Math.Clamp(c, 1, 999) : 1;
+
+    /// Resolve o bloco Páginas NA HORA (sem debounce): mensagem sob a caixa, botões e resumo respondem a
+    /// cada tecla; só a prévia (render) espera o debounce.
+    private void AtualizarSelecao()
+    {
+        var modo = LerModo();
+        // Revisão M-3: Ímpares/Pares não fazem sentido para UMA página — desligados (a escolha fica guardada
+        // e volta a valer ao sair de "Página atual").
+        PainelParidade.IsEnabled = modo != ModoPaginas.Atual;
+        var paridade = modo == ModoPaginas.Atual ? Paridade.Ambas : LerParidade();
+        _selecao = SelecaoPaginas.Resolver(modo, TxtPaginas.Text, paridade, _totalPaginas, _paginaAtual ?? 0);
+
+        TxtPaginas.Visibility = modo == ModoPaginas.Personalizado ? Visibility.Visible : Visibility.Collapsed;
+        string erroAnterior = TxtErroPaginas.Text;
+        TxtErroPaginas.Text = _selecao.Erro ?? "";
+        TxtErroPaginas.Visibility = _selecao.Valido ? Visibility.Collapsed : Visibility.Visible;
+        bool soDica = modo == ModoPaginas.Personalizado && !_paginasTocadas && string.IsNullOrWhiteSpace(TxtPaginas.Text);
+        TxtErroPaginas.SetResourceReference(TextBlock.ForegroundProperty, soDica ? "Cor.TextoSecundario" : "Cor.Erro");
+        // Revisão M-12: leitor de tela anuncia a mensagem nova (LiveSetting=Polite na XAML).
+        if (!_selecao.Valido && TxtErroPaginas.Text != erroAnterior)
+            System.Windows.Automation.Peers.UIElementAutomationPeer.FromElement(TxtErroPaginas)
+                ?.RaiseAutomationEvent(System.Windows.Automation.Peers.AutomationEvents.LiveRegionChanged);
+        BtnImprimir.IsEnabled = _selecao.Valido;
+        BtnSalvarPdf.IsEnabled = _selecao.Valido;
+
+        var layout = LerLayout();
+        bool variasPorFolha = layout.Livreto || layout.NUp > 1;
+        int folhas = ImposedPrintPaginator.ContarFolhas(_selecao.Paginas.Count, layout);
+        LblResumo.Text = SelecaoPaginas.Resumo(_selecao.Paginas.Count, folhas, variasPorFolha, LerCopias(), layout.Livreto);
+        LblResumo.Visibility = _selecao.Valido ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void AgendarPrevia()
     {
         if (!_carregado) return;
+        AtualizarSelecao();
         _folha = 0;          // qualquer mudança de opção volta pra 1ª folha
         _ajustarZoom = true; // ...e a folha sempre volta AJUSTADA à janela
         _debounce.Stop();
@@ -282,27 +394,25 @@ public partial class DialogoImpressao : Window
         return FolhaPaisagem() ? new Size(maior, menor) : new Size(menor, maior);
     }
 
-    private PageRange? LerRange()
-    {
-        if (RadTodas.IsChecked == true) return null;
-        int de = int.TryParse(TxtDe.Text, out var d) ? Math.Max(1, d) : 1;
-        int ate = int.TryParse(TxtAte.Text, out var a) ? a : _totalPaginas;
-        return new PageRange(de, Math.Max(de, ate));
-    }
-
     // ---- prévia ----
     private void AtualizarPrevia()
     {
-        var layout = LerLayout();
         var folhaSize = TamanhoFolha();
-        var range = LerRange();
+        if (!_selecao.Valido || _selecao.Paginas.Count == 0)
+        {
+            ImgPreview.Source = null; PaginasDaPrevia = [];
+            LblFolha.Text = "Nada a imprimir"; BtnAnterior.IsEnabled = BtnProxima.IsEnabled = false;
+            return;
+        }
 
-        var pag = new ImposedPrintPaginator(_session, layout, 96, range) { PageSize = folhaSize };
+        // A prévia mostra SÓ as páginas escolhidas, na ordem de impressão (mesmo paginador do Imprimir).
+        var pag = CriarPaginador(96);
         try
         {
             int total = pag.PageCount;
-            if (total <= 0) { ImgPreview.Source = null; LblFolha.Text = "Nada a imprimir"; BtnAnterior.IsEnabled = BtnProxima.IsEnabled = false; return; }
+            if (total <= 0) { ImgPreview.Source = null; PaginasDaPrevia = []; LblFolha.Text = "Nada a imprimir"; BtnAnterior.IsEnabled = BtnProxima.IsEnabled = false; return; }
             _folha = Math.Clamp(_folha, 0, total - 1);
+            PaginasDaPrevia = pag.PaginasDaFolha(_folha);
 
             var page = pag.GetPage(_folha);
             var rtb = new RenderTargetBitmap(
@@ -314,7 +424,8 @@ public partial class DialogoImpressao : Window
             _folhaAtualSize = folhaSize;
             AplicarZoom();
 
-            LblFolha.Text = $"Folha {_folha + 1} de {total}";
+            // Livreto: cada "folha" do paginador é um LADO (frente/verso) — mesmo termo do resumo (revisão M-1).
+            LblFolha.Text = $"{(ChkLivreto.IsChecked == true ? "Lado" : "Folha")} {_folha + 1} de {total}";
             BtnAnterior.IsEnabled = _folha > 0;
             BtnProxima.IsEnabled = _folha < total - 1;
         }
@@ -369,10 +480,9 @@ public partial class DialogoImpressao : Window
 
     private void Imprimir_Click(object sender, RoutedEventArgs e)
     {
-        var layout = LerLayout();
-        var folhaSize = TamanhoFolha();
-        var range = LerRange();
-        int copias = int.TryParse(TxtCopias.Text, out var c) ? Math.Clamp(c, 1, 999) : 1;
+        AtualizarSelecao();
+        if (!_selecao.Valido) return; // botão já fica desabilitado; defesa contra Enter/atalho
+        int copias = LerCopias();
 
         try
         {
@@ -384,7 +494,7 @@ public partial class DialogoImpressao : Window
             pd.PrintTicket = ticket;
 
             double dpi = PrintService.ResolveDpi(ticket);
-            var pag = new ImposedPrintPaginator(_session, layout, dpi, range) { PageSize = folhaSize };
+            var pag = CriarPaginador(dpi);
             try { pd.PrintDocument(pag, _titulo); }
             finally { PendingDisposals.Enqueue(pag.Dispose); }
             DialogResult = true;
@@ -396,36 +506,39 @@ public partial class DialogoImpressao : Window
     }
 
     // ---- salvar como PDF (imposição aplicada ao documento, não só impressão) ----
-    private (List<ColocacaoFolha> col, double fw, double fh) CalcularColocacoesPdf()
+    /// Paginador da seleção atual sobre o snapshot da abertura, no papel atual — o MESMO para a prévia (96 dpi)
+    /// e a impressão (dpi da impressora).
+    internal ImposedPrintPaginator CriarPaginador(double dpi)
     {
-        var layout = LerLayout();
+        var pag = ImposedPrintPaginator.ParaPaginas(_snapshot, LerLayout(), dpi, _selecao.Paginas);
+        pag.PageSize = TamanhoFolha();
+        return pag;
+    }
+
+    /// Testes: o documento sobre o qual o diálogo trabalha.
+    internal byte[] SnapshotDoDialogo => _snapshot;
+
+    internal (List<ColocacaoFolha> col, double fw, double fh) CalcularColocacoesPdf()
+    {
         var folhaDip = TamanhoFolha();
         double fw = folhaDip.Width * 72.0 / 96.0, fh = folhaDip.Height * 72.0 / 96.0; // DIP -> pt (unidade do PDF)
-        var range = LerRange();
-
-        var indices = new List<int>();
-        if (range is { } r) { int de = Math.Max(1, r.PageFrom) - 1, ate = Math.Min(_totalPaginas, r.PageTo) - 1; for (int i = de; i <= ate; i++) indices.Add(i); }
-        else for (int i = 0; i < _totalPaginas; i++) indices.Add(i);
-        var indicesValidos = indices.Where(i => i >= 0 && i < _pageSizesPt.Count).ToList();
-        if (indicesValidos.Count == 0) return (new List<ColocacaoFolha>(), fw, fh);
-
-        var pagesPt = indicesValidos.Select(i => new TamanhoPt(_pageSizesPt[i].w, _pageSizesPt[i].h)).ToList();
-        var col = Imposicao.Calcular(new TamanhoPt(fw, fh), pagesPt, layout); // top-left, pt
-        var mapped = col.Select(c => new ColocacaoFolha(
-            c.Folha, c.PaginaFonte < 0 ? -1 : indicesValidos[c.PaginaFonte],
-            c.X, c.Y, c.Largura, c.Altura, c.Rotacao)).ToList();
-        return (mapped, fw, fh);
+        // Revisão I-3: o MESMO paginador da prévia/impressão faz a imposição (em pt) — uma implementação só.
+        var pag = CriarPaginador(72);
+        try { return (pag.ColocacoesPdf(fw, fh).ToList(), fw, fh); }
+        finally { PendingDisposals.Enqueue(pag.Dispose); }
     }
 
     private void SalvarPdf_Click(object sender, RoutedEventArgs e)
     {
+        AtualizarSelecao();
+        if (!_selecao.Valido) return;
         try
         {
             var (col, fw, fh) = CalcularColocacoesPdf();
             if (col.Count == 0) { MessageBox.Show("Não há páginas para impor.", "mPDF", MessageBoxButton.OK, MessageBoxImage.Information); return; }
 
             IPdfEditor editor = PdfEditorFactory.Create();
-            var bytes = editor.ImporEmFolhas(_session.Snapshot, col, fw, fh);
+            var bytes = editor.ImporEmFolhas(_snapshot, col, fw, fh);
 
             var nome = _session.FileName;
             var baseNome = string.IsNullOrEmpty(nome) ? "documento" : Path.GetFileNameWithoutExtension(nome);

@@ -606,7 +606,7 @@
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="#FF6BA3E0"/>
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Cor.PrimariaHover}"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -938,7 +938,7 @@
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="#FF6BA3E0"/>
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Cor.PrimariaHover}"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Cor.SuperficiePressionada}"/>
@@ -954,7 +954,7 @@
     <Style x:Key="mPdf.Button.DialogCancelar" TargetType="Button">
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="Foreground" Value="{DynamicResource Cor.TextoSecundario}"/>
-        <Setter Property="BorderBrush" Value="#2EE9E9ED"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource Cor.BotaoCancelarBorda}"/>
         <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="Height" Value="36"/>
         <Setter Property="MinWidth" Value="80"/>
@@ -973,7 +973,7 @@
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Cor.SuperficieHover}"/>
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Cor.BotaoCancelarHover}"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter Property="Foreground" Value="{DynamicResource Cor.TextoDesabilitado}"/>
@@ -1017,12 +1017,12 @@
         </Setter>
     </Style>
 
-    <!-- Neutro: fundo rgba(233,233,237,.05), borda .12, texto #cdd2e0. Remover / subir / descer /
+    <!-- Neutro: fundo/borda/texto dos tokens Cor.BotaoNeutro* (escuro: véu .05, borda .12, texto #cdd2e0). Remover / subir / descer /
          Escolher…. -->
     <Style x:Key="mPdf.Button.DialogNeutro" TargetType="Button">
-        <Setter Property="Background" Value="#0DE9E9ED"/>
-        <Setter Property="Foreground" Value="#FFCDD2E0"/>
-        <Setter Property="BorderBrush" Value="#1FE9E9ED"/>
+        <Setter Property="Background" Value="{DynamicResource Cor.BotaoNeutroFundo}"/>
+        <Setter Property="Foreground" Value="{DynamicResource Cor.BotaoNeutroTexto}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource Cor.BotaoNeutroBorda}"/>
         <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="Height" Value="34"/>
         <Setter Property="Padding" Value="12,0"/>
@@ -1040,7 +1040,7 @@
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="#1AE9E9ED"/>
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Cor.BotaoNeutroHover}"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter Property="Foreground" Value="{DynamicResource Cor.TextoDesabilitado}"/>

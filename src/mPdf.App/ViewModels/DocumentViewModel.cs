@@ -1207,6 +1207,8 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
         CorrigirTextoCommand.NotifyCanExecuteChanged();
         // Revisão I2: o conserto do Base64 grava o arquivo — compõe !Session.IsEditInFlight.
         ConsertarArquivoCommand.NotifyCanExecuteChanged();
+        // Revisão impressao-paginas (I-1): "Impor em folhas" (diálogo de impressão) também.
+        ImporEmFolhasCommand.NotifyCanExecuteChanged();
     }
 
     // Task 4 (Plano 3a): ↶ Desfazer (Ctrl+Z) / ↷ Refazer (Ctrl+Y) — comandos por DOCUMENTO (cada aba
@@ -2017,8 +2019,12 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
     // Plano 25: abre o diálogo de imposição (N-up / livreto / escala, com prévia) — "Salvar como PDF"
     // aplica a imposição ao documento e grava um PDF novo; "Imprimir" manda pra impressora. Reusa o
     // mesmo diálogo do comando Imprimir (Ctrl+P); aqui é o ponto de entrada a partir do Organizador.
-    [RelayCommand]
+    // Revisão impressao-paginas (I-1): bloqueado com edição em voo — o diálogo fixa o documento ao abrir,
+    // e uma edição que aplicasse com ele aberto deixaria a seleção de páginas falando de outro documento.
+    [RelayCommand(CanExecute = nameof(CanImporEmFolhas))]
     private void ImporEmFolhas() => mPdf.App.Services.PrintService.Print(this);
+
+    private bool CanImporEmFolhas() => !Session.IsEditInFlight;
 
     /// `internal` para os testes exercitarem a orquestração direto (mesmo precedente de
     /// `RecognizeTextCoreAsync`). Captura o snapshot/contagem/nome ANTES do 1º `await` (coerência de

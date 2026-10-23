@@ -176,6 +176,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         SaveCommand.NotifyCanExecuteChanged();
         SaveAsCommand.NotifyCanExecuteChanged();
+        PrintCommand.NotifyCanExecuteChanged();
     }
 
     // Painel de miniaturas / recolhível (fix-painel-recolhivel): controla a Visibility do painel
@@ -862,7 +863,9 @@ public sealed partial class MainViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanPrint))]
     private void Print() => PrintService.Print(SelectedDocument!);
 
-    private bool CanPrint() => SelectedDocument is not null;
+    // Revisão impressao-paginas (I-1): com edição em voo o diálogo abriria sobre um documento que muda
+    // logo depois (a seleção de páginas ficaria falando de outro documento) — mesma regra de CanSaveAs.
+    private bool CanPrint() => SelectedDocument is not null && !SelectedDocument.Session.IsEditInFlight;
 
     // Task 3 (Plano 3a): 💾 Salvar (Ctrl+S) — só habilitado quando o documento ATIVO está sujo (não
     // faz sentido reescrever um arquivo idêntico ao que já está em disco). Reaproveita

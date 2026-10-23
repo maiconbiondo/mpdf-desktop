@@ -24,7 +24,7 @@ public static class PageRangeParser
             throw new ArgumentException("Informe ao menos um intervalo de páginas.", nameof(input));
 
         var result = new List<(int from, int to)>();
-        foreach (var rawToken in input.Split(','))
+        foreach (var rawToken in NormalizarTracos(input).Split(','))
         {
             var token = rawToken.Trim();
             // Vírgula duplicada/sobrando ("1-5,,8" ou um "," no fim) produz um token vazio — tolerado
@@ -69,5 +69,70 @@ public static class PageRangeParser
                 $"Intervalo fora dos limites do documento (1-{pageCount}): '{token}'.", nameof(token));
 
         return (from1 - 1, to1 - 1); // 1-based (UI) -> 0-based (motor)
+    }
+
+    /// Traços que aparecem no lugar do hífen ao colar "5-8" de outro programa viram '-' antes de qualquer
+    /// análise (Dividir e Imprimir): hífen Unicode (U+2010), hífen inseparável do Word (U+2011), travessão
+    /// (U+2013), travessão longo (U+2014) e sinal de menos do Excel/PDFs (U+2212).
+    private static string NormalizarTracos(string s) => s
+        .Replace('\u2010', '-').Replace('\u2011', '-').Replace('\u2013', '-').Replace('\u2014', '-').Replace('\u2212', '-');
+
+    private const string MsgFormato = "Use números e intervalos, como 1, 3, 5-8.";
+    private const string MsgVazio = "Digite as páginas, como 1, 3, 5-8.";
+
+    private static readonly System.Text.RegularExpressions.Regex TokenLista =
+        new(@"^([0-9]+)\s*(?:-\s*([0-9]+))?$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// feat/impressao-paginas: lista de páginas da IMPRESSÃO ("1, 3, 5-8") -> índices 0-based NA ORDEM
+    /// DIGITADA, sem repetição. Semântica diferente de `Parse` (Dividir) DE PROPÓSITO, por isso um
+    /// método à parte em vez de um parâmetro:
+    /// - ORDEM DIGITADA VALE (decisão registrada): "7, 2-4" imprime 7,2,3,4 — a prévia mostra a mesma
+    ///   ordem. Quem quer a ordem natural digita em ordem; quem quer outra ordem consegue.
+    /// - INVERTIDO É ORDEM INVERSA: "8-5" imprime 8,7,6,5 (consequência direta da regra acima; no
+    ///   Dividir continua erro porque lá um intervalo vira UM arquivo e a inversão seria um typo).
+    /// - DUPLICADAS SAEM, a 1ª ocorrência fica no lugar ("1-3, 2" = 1,2,3): imprimir a mesma página duas
+    ///   vezes por engano é o erro comum; cópias existem pra quem quer repetição.
+    /// - Separadores ',' e ';', espaços opcionais, '-' / '–' / '—'. Erro = `ArgumentException` com a
+    ///   mensagem pt-BR pronta pra UI (a página que não existe, ou o formato esperado).
+    public static IReadOnlyList<int> ParseLista(string? input, int pageCount)
+    {
+        if (pageCount <= 0)
+            throw new ArgumentException("O documento não tem páginas.", nameof(pageCount));
+
+        var tokens = NormalizarTracos(input ?? "").Split(',', ';')
+            .Select(t => t.Trim()).Where(t => t.Length > 0).ToList();
+        if (tokens.Count == 0) throw new ArgumentException(MsgVazio);
+
+        var vistos = new HashSet<int>();
+        var result = new List<int>();
+        foreach (var token in tokens)
+        {
+            var m = TokenLista.Match(token);
+            if (!m.Success) throw new ArgumentException(MsgFormato);
+            int a = Pagina(m.Groups[1].Value, pageCount);
+            int b = m.Groups[2].Success ? Pagina(m.Groups[2].Value, pageCount) : a;
+            int passo = b >= a ? 1 : -1;
+            for (int p = a; ; p += passo)
+            {
+                if (vistos.Add(p - 1)) result.Add(p - 1);
+                if (p == b) break;
+            }
+        }
+        return result;
+    }
+
+    // Número 1-based digitado -> validado contra o documento (a mensagem nomeia a página que falta).
+    private static int Pagina(string digitos, int pageCount)
+    {
+        // Valor acima de long.MaxValue (19 dígitos significativos; zeros à esquerda não contam) não cabe:
+        // com certeza não existe — mostra o que foi digitado.
+        bool cabe = long.TryParse(digitos, out long v);
+        string mostrado = cabe ? v.ToString() : digitos;
+        if (cabe && v == 0)
+            throw new ArgumentException("A página 0 não existe — a numeração começa em 1.");
+        if (!cabe || v > pageCount)
+            throw new ArgumentException(
+                $"A página {mostrado} não existe — o documento tem {pageCount} {(pageCount == 1 ? "página" : "páginas")}.");
+        return (int)v;
     }
 }

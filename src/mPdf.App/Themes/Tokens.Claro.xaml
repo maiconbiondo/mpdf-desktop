@@ -55,6 +55,20 @@
     <SolidColorBrush x:Key="Cor.AssinarBorda" Color="#FF1D4E89"/>
     <SolidColorBrush x:Key="Cor.AssinarTexto" Color="#FFFFFFFF"/>
     <SolidColorBrush x:Key="Cor.PrimariaTextoSobre" Color="#FFFFFFFF"/>
+    <!-- Botões de diálogo (rodapé/corpo): hover do primário e o par Neutro/Cancelar. Eram hexes do tema
+         ESCURO fixos em mPdfTheme.xaml (véus brancos, texto #CDD2E0) — no tema claro o "Salvar PDF"
+         habilitado parecia desabilitado e o contorno do Cancelar sumia (BotoesDialogoTemaTests). -->
+    <SolidColorBrush x:Key="Cor.PrimariaHover" Color="#FF2A62A6"/>
+    <SolidColorBrush x:Key="Cor.BotaoNeutroFundo" Color="#0A0F2E52"/>
+    <SolidColorBrush x:Key="Cor.BotaoNeutroHover" Color="#2E0F2E52"/>
+    <!-- Contornos = MESMO valor de Cor.Borda (#FFD8CDB4): ao mudar Cor.Borda, mude estes dois juntos. Um apelido
+         <StaticResource x:Key=... ResourceKey="Cor.Borda"/> foi tentado e QUEBRA o dicionário (chaves vizinhas
+         somem no FindResource — BotoesDialogoTemaTests pegou), por isso o valor repetido. -->
+    <SolidColorBrush x:Key="Cor.BotaoNeutroBorda" Color="#FFD8CDB4"/>
+    <SolidColorBrush x:Key="Cor.BotaoNeutroTexto" Color="#FF0F2E52"/>
+    <SolidColorBrush x:Key="Cor.BotaoCancelarBorda" Color="#FFD8CDB4"/>
+    <!-- Hover do Cancelar: Cor.SuperficieHover (#F1E9D6) some sobre o rodapé claro (#F4EEDE). -->
+    <SolidColorBrush x:Key="Cor.BotaoCancelarHover" Color="#FFE4D6B8"/>
 
     <!-- ===== DIÁLOGOS (Plano 14 T4): equivalentes CLAROS (mesmos x:Key do Escuro). ===== -->
     <SolidColorBrush x:Key="Cor.FundoDialogo" Color="#FFFBF6EA"/>

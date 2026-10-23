@@ -72,6 +72,17 @@
     <SolidColorBrush x:Key="Cor.AssinarTexto" Color="#FFB7D5F2"/>
     <!-- Texto sobre botão primário sólido (#4D8FD6): escuro (#0F2033) pra contraste. -->
     <SolidColorBrush x:Key="Cor.PrimariaTextoSobre" Color="#FF0F2033"/>
+    <!-- Botões de diálogo (rodapé/corpo): hover do primário e o par Neutro/Cancelar. Eram hexes do tema
+         ESCURO fixos em mPdfTheme.xaml (véus brancos, texto #CDD2E0) — no tema claro o "Salvar PDF"
+         habilitado parecia desabilitado e o contorno do Cancelar sumia (BotoesDialogoTemaTests). -->
+    <SolidColorBrush x:Key="Cor.PrimariaHover" Color="#FF6BA3E0"/>
+    <SolidColorBrush x:Key="Cor.BotaoNeutroFundo" Color="#0DE9E9ED"/>
+    <SolidColorBrush x:Key="Cor.BotaoNeutroHover" Color="#1AE9E9ED"/>
+    <SolidColorBrush x:Key="Cor.BotaoNeutroBorda" Color="#1FE9E9ED"/>
+    <SolidColorBrush x:Key="Cor.BotaoNeutroTexto" Color="#FFCDD2E0"/>
+    <SolidColorBrush x:Key="Cor.BotaoCancelarBorda" Color="#2EE9E9ED"/>
+    <!-- Hover do Cancelar no escuro = MESMO valor de Cor.SuperficieHover (o de antes); mudar os dois juntos. -->
+    <SolidColorBrush x:Key="Cor.BotaoCancelarHover" Color="#12E9E9ED"/>
 
     <!-- ===== DIÁLOGOS escuros (Plano 14 T4): superfície #1C1E2C, rodapé #191B28, ícone do header em
          quadrado com gradiente azul. Mesmos x:Key nos dois temas. ===== -->
