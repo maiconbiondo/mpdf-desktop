@@ -22,10 +22,17 @@ public sealed class ConfiguracoesDialogService : IConfiguracoesDialogService
 {
     public void ShowConfiguracoesDialog(ConfiguracoesViewModel viewModel)
     {
-        var dialog = new Views.ConfiguracoesDialog(viewModel)
+        var dialog = new Views.ConfiguracoesDialog(viewModel);
+        // Digitalizar (Tarefa 6): aberto pelo menu da bandeja com a janela principal ESCONDIDA — dono só se ela
+        // estiver visível (um dono escondido esconderia o diálogo junto); senão centraliza na tela e aparece na
+        // barra de tarefas para não sumir atrás de outras janelas.
+        if (System.Windows.Application.Current?.MainWindow is { IsVisible: true } dono)
+            dialog.Owner = dono;
+        else
         {
-            Owner = System.Windows.Application.Current?.MainWindow,
-        };
+            dialog.WindowStartupLocation = System.Windows.WindowStartupLocation.CenterScreen;
+            dialog.ShowInTaskbar = true;
+        }
         dialog.ShowDialog();
     }
 }

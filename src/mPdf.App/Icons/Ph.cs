@@ -81,6 +81,17 @@ public static class Ph
         // ferramenta de caixa de texto -> confundia. "scan" (moldura de digitalizacao) e a metafora padrao
         // de OCR/escanear. Code point do Phosphor 2.1, validado contra o cmap de Phosphor{,-Bold,-Fill}.ttf.
         ["scan"] = "\uEBB6",
+        // Digitalizar (Tarefa 4): dialogo de digitalizacao (camera, aviso, recorte, mover/girar pagina). Code points
+        // do Phosphor 2.1 lidos de docs/redesign-ref/fonts/style-regular.css e validados no cmap das 3 fontes.
+        ["camera"] = "\uE10E",
+        ["warning"] = "\uE4E0",
+        ["crop"] = "\uE1D4",
+        ["arrow-left"] = "\uE058",
+        ["arrow-right"] = "\uE06C",
+        ["arrows-clockwise"] = "\uE094",
+        // Refazer captura (revisao M9): camera com setas, distinta do Girar (arrow-clockwise) ao lado na faixa.
+        // Code point do Phosphor 2.1 (style-regular/bold.css: \e7a4), validado no cmap das 3 fontes (glifo com contornos).
+        ["camera-rotate"] = "\uE7A4",
     };
 
     /// Glifo do icone nome. Lanca KeyNotFoundException (com o nome) se o icone nao esta no mapa - falha

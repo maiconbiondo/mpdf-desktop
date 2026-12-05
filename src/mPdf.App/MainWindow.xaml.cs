@@ -19,7 +19,11 @@ public partial class MainWindow : Window
 
     private async void Window_Drop(object sender, DragEventArgs e) => await Views.ArquivosArrastados.AoSoltarAsync(e, DataContext);
 
-    public MainWindow()
+    public MainWindow() : this(null) { }
+
+    /// Digitalizar (Tarefa 5): sondas/testes injetam um `MainViewModel` com fakes (ex.: o diálogo de digitalização)
+    /// para provar a fiação REAL da janela (botões, atalhos). Produção usa o construtor sem argumentos.
+    internal MainWindow(MainViewModel? viewModel)
     {
         InitializeComponent();
         // Barra de título NATIVA: a cor do caption (claro/escuro) segue o modo de app do WINDOWS —
@@ -36,10 +40,11 @@ public partial class MainWindow : Window
         // Task 2 (Plano 7, fix Important 1 pós-revisão): MESMO raciocínio/MESMO try-catch acima, agora
         // também pros PDFs temporários de imagem convertida (%TEMP%\mPDF\open-*, mais de 24h) deixados
         // por MainViewModel.OpenConvertedAsNewDocument quando o usuário nunca dá "Salvar como" (ou o app
-        // crasha/fecha antes) — ver doc XML de DocumentSession.SweepOrphanConvertedImageDirectories.
+        // crasha/fecha antes), e (Digitalizar T3) as pastas scan-* do scanner — ver doc XML de
+        // DocumentSession.SweepOrphanConvertedImageDirectories.
         try { DocumentSession.SweepOrphanConvertedImageDirectories(); }
         catch { /* melhor esforço — nunca pode impedir a janela de abrir */ }
-        ViewModel = new MainViewModel(new FileDialogService());
+        ViewModel = viewModel ?? new MainViewModel(new FileDialogService());
         DataContext = ViewModel;
         InputBindings.Add(new KeyBinding(ViewModel.OpenFileCommand, Key.O, ModifierKeys.Control));
         // Ctrl+S salva a aba ATIVA (Task 3, Plano 3a) — SaveCommand já tem CanExecute (documento
@@ -52,6 +57,9 @@ public partial class MainWindow : Window
         // Ctrl+P imprime a aba ATIVA (Task 8) — PrintCommand já tem CanExecute (sem documento, o
         // KeyBinding simplesmente não dispara nada, mesmo comportamento do botão desabilitado).
         InputBindings.Add(new KeyBinding(ViewModel.PrintCommand, Key.P, ModifierKeys.Control));
+        // Ctrl+Shift+D = Digitalizar (Tarefa 5) — livre (nenhum outro atalho de D); o atalho GLOBAL do modo rápido
+        // (Tarefa 6) é outro, Ctrl+Alt+D. DigitalizarCommand tem CanExecute (diálogo já aberto -> não dispara).
+        InputBindings.Add(new KeyBinding(ViewModel.DigitalizarCommand, Key.D, ModifierKeys.Control | ModifierKeys.Shift));
         // Ctrl+C copia o texto selecionado (Task 3). Cada DocumentViewModel guarda sua PRÓPRIA
         // seleção (_pageWithSelection); o atalho só lê a do documento da aba ATIVA
         // (ViewModel.SelectedDocument) — é assim que trocar de aba naturalmente copia a seleção
@@ -169,16 +177,46 @@ public partial class MainWindow : Window
     // PÁRA aqui, ANTES de OnClosed rodar, então nenhum documento é descartado nesse caso.
     protected override void OnClosing(CancelEventArgs e)
     {
-        if (!ViewModel.ConfirmCloseAll())
+        if (!_semPerguntar && !ViewModel.ConfirmCloseAll())
         {
             e.Cancel = true;
+            _fecharDeVerdade = false;
+            return;
+        }
+        // Digitalizar (Tarefa 6): com "Iniciar com o Windows" ligado, fechar ESCONDE — as abas fecham (os pendentes já
+        // foram resolvidos acima) e o mPDF continua no ícone da bandeja. "Sair" no menu do ícone fecha de verdade.
+        if (!_fecharDeVerdade && EsconderAoFechar?.Invoke() == true)
+        {
+            e.Cancel = true;
+            ViewModel.DescartarTodosDocumentos();
+            Hide();
             return;
         }
         base.OnClosing(e);
     }
 
+    /// Digitalizar (Tarefa 6): consultado a cada fechamento (a opção pode mudar com o app aberto). true = esconder.
+    /// Null (testes, instância sem bandeja) = fechar normalmente.
+    public Func<bool>? EsconderAoFechar { get; set; }
+
+    private bool _fecharDeVerdade, _fechada, _semPerguntar;
+
+    /// "Sair" do menu do ícone: fecha mesmo com a bandeja ligada. false = o usuário cancelou (a janela continua).
+    /// `semPerguntar` (revisão final I2/C1): quem chama JÁ resolveu os documentos pendentes (SaidaDoApp pergunta antes
+    /// de encerrar a Digitalização rápida; o pedido do instalador só fecha sem pendências) — não pergunta de novo.
+    public bool FecharDeVerdade(bool semPerguntar = false)
+    {
+        if (_fechada) return true;
+        _fecharDeVerdade = true;
+        _semPerguntar = semPerguntar;
+        try { Close(); }
+        finally { _fecharDeVerdade = false; _semPerguntar = false; }
+        return _fechada;
+    }
+
     protected override void OnClosed(EventArgs e)
     {
+        _fechada = true;
         foreach (var doc in ViewModel.Documents.ToArray())
             doc.Dispose();
         // Drena os descartes de sessão descarregados p/ thread-pool (ver PendingDisposals) antes

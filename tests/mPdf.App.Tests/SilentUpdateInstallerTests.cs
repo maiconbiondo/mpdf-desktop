@@ -150,9 +150,11 @@ public class SilentUpdateInstallerTests
     // ---- (3) diretivas estruturais do .iss --------------------------------------------------------------
 
     [Fact]
-    public void Iss_TemAppMutex_CloseApplications_RestartApplications()
+    public void Iss_SemAppMutex_CloseApplications_RestartApplications()
     {
-        Assert.False(string.IsNullOrWhiteSpace(IssSetupDirectiveValue("AppMutex")), "mpdf.iss deveria ter uma diretiva AppMutex= não vazia");
+        // Revisão final C1: o farol é conferido pelo [Code] (depois de pedir às instâncias que saiam). Uma diretiva
+        // AppMutex= reintroduzida cancelaria a atualização silenciosa de toda máquina com o mPDF no ícone da bandeja.
+        Assert.Null(IssSetupDirectiveValue("AppMutex"));
         Assert.Equal("yes", IssSetupDirectiveValue("CloseApplications"));
         Assert.Equal("no", IssSetupDirectiveValue("RestartApplications"));
     }
@@ -174,11 +176,66 @@ public class SilentUpdateInstallerTests
 
     // ---- (4) o AppMutex do .iss == a constante do app ---------------------------------------------------
 
-    [Fact]
-    public void AppMutexNoIssCasaComAConstante()
+    private static string IssCode()
     {
-        var appMutexNoIss = IssSetupDirectiveValue("AppMutex");
-        Assert.Equal(SingleInstanceNames.UpdateAppMutexName, appMutexNoIss);
+        var texto = File.ReadAllText(IssPath);
+        int i = texto.IndexOf("[Code]", System.StringComparison.Ordinal);
+        Assert.True(i >= 0, "mpdf.iss deveria ter uma seção [Code]");
+        return texto[i..];
+    }
+
+    // Revisão final C1: o evento que o [Code] sinaliza é o MESMO que o app escuta (OuvinteDeEncerramento).
+    [Fact]
+    public void EventoDeEncerrarNoCodeDoIssCasaComAConstante()
+    {
+        var m = Regex.Match(IssCode(), @"^\s*MPDF_EVENTO_ENCERRAR\s*=\s*'([^']+)'\s*;", RegexOptions.Multiline);
+        Assert.True(m.Success, "o [Code] do mpdf.iss deveria declarar MPDF_EVENTO_ENCERRAR");
+        Assert.Equal(SingleInstanceNames.EncerrarParaAtualizarEventName, m.Groups[1].Value);
+    }
+
+    [Fact]
+    public void Code_InstalarEDesinstalar_PedemParaSair_EEsperamOFarol()
+    {
+        var code = IssCode();
+        Assert.Contains("external 'OpenEventW@kernel32.dll stdcall'", code);
+        Assert.Contains("SetEvent(Evento)", code);
+        Assert.Contains("ResetEvent(Evento)", code); // rearma: uma instância aberta depois não sai sozinha
+        Assert.Contains("CheckForMutexes(MPDF_FAROL)", code);
+        Assert.Matches(@"function InitializeSetup\(\): Boolean;\s*begin\s*Result := MpdfLiberado\(\);", code);
+        Assert.Matches(@"function InitializeUninstall\(\): Boolean;\s*begin\s*Result := MpdfLiberado\(\);", code);
+        // Silencioso: a caixa suprimida responde Cancelar (não instala por cima de um mPDF com documento aberto).
+        Assert.Matches(@"SuppressibleMsgBox\([\s\S]*?MB_RETRYCANCEL,\s*IDCANCEL\)", code);
+    }
+
+    // A espera do instalador cobre o prazo que o motor tem para salvar o lote ao sair (com folga para o resto da saída).
+    [Fact]
+    public void Code_EsperaCobreOPrazoDeSalvarAoSair()
+    {
+        var m = Regex.Match(IssCode(), @"^\s*ESPERA_MS\s*=\s*(\d+)\s*;", RegexOptions.Multiline);
+        Assert.True(m.Success);
+        var espera = System.TimeSpan.FromMilliseconds(int.Parse(m.Groups[1].Value));
+        Assert.True(espera >= 2 * mPdf.App.Services.DigitalizacaoRapida.ServicoDigitalizacaoRapida.PrazoParaSalvarAoSair,
+            $"ESPERA_MS ({espera}) deveria ser >= 2x PrazoParaSalvarAoSair");
+    }
+
+    // Revisão final (Minor 19): o mínimo do instalador casa com o SupportedOSPlatformVersion do app.
+    [Fact]
+    public void MinVersionDoIss_CasaComOCsproj()
+    {
+        var csproj = File.ReadAllText(Path.Combine(RepoRoot, "src", "mPdf.App", "mPdf.App.csproj"));
+        var m = Regex.Match(csproj, @"<SupportedOSPlatformVersion>([\d.]+)</SupportedOSPlatformVersion>");
+        Assert.True(m.Success);
+        var esperado = System.Version.Parse(m.Groups[1].Value);
+        var noIss = System.Version.Parse(IssSetupDirectiveValue("MinVersion") ?? "0.0");
+        Assert.Equal(new System.Version(esperado.Major, esperado.Minor, esperado.Build), noIss);
+    }
+
+    [Fact]
+    public void FarolNoCodeDoIssCasaComAConstante()
+    {
+        var m = Regex.Match(File.ReadAllText(IssPath), @"^\s*MPDF_FAROL\s*=\s*'([^']+)'\s*;", RegexOptions.Multiline);
+        Assert.True(m.Success, "o [Code] do mpdf.iss deveria declarar MPDF_FAROL");
+        Assert.Equal(SingleInstanceNames.UpdateAppMutexName, m.Groups[1].Value);
     }
 
     [Fact]

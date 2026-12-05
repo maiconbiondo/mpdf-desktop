@@ -52,6 +52,12 @@ public sealed partial class ConfiguracoesViewModel : ObservableObject
 {
     private readonly Func<bool> _confirmCloseAllDocuments;
     private readonly Action<string> _startInstaller;
+
+    // Revisão final I1: o App encerra a Digitalização rápida (salva o lote) e SOLTA o farol `AppMutex` do instalador
+    // ANTES do Process.Start — sem isto o instalador silencioso, lançado com o farol ainda preso pelo OnExit (que
+    // esperava o lote), cancelava. `_desfazerPreparo` volta atrás se o instalador nem abriu (UAC recusado).
+    private readonly Func<Task>? _prepararParaAtualizar;
+    private readonly Action? _desfazerPreparo;
     private readonly Action _shutdown;
     private readonly Func<IUpdateSource> _createSource;
     private readonly IConfirmInstallUpdateService _confirmInstall;
@@ -76,6 +82,35 @@ public sealed partial class ConfiguracoesViewModel : ObservableObject
     private readonly Action<PosicaoMenuAnotacao> _aplicarPosicaoMenuAnotacao;
 
     private UpdateService? _service;
+
+    public const int AbaGeral = 0;
+    public const int AbaDigitalizacao = 1;
+
+    /// Digitalizar (Tarefa 6): a aba "Digitalização" (tem "Salvar" próprio — ver o VM).
+    public ConfiguracoesDigitalizacaoViewModel Digitalizacao { get; }
+
+    /// Aba aberta (0 = Geral, 1 = Digitalização). O menu da bandeja abre direto na Digitalização.
+    [ObservableProperty] private int abaSelecionada;
+
+    /// Fechar o diálogo (Fechar/Esc/Alt+F4) com alterações pendentes na aba Digitalização: mostra a aba e pergunta
+    /// (revisão final, Minor 10 — antes salvava sem perguntar e PRENDIA o diálogo com uma pasta ruim).
+    /// Salvar = grava (pasta ruim: false, o erro fica na aba, e fechar de novo pergunta de novo); Descartar = volta ao
+    /// salvo e fecha; Cancelar = fica. Sem pendências fecha direto, sem perguntar.
+    public async Task<bool> PodeFecharAsync(Func<CloseConfirmation> perguntar)
+    {
+        if (!Digitalizacao.TemAlteracoes) return true;
+        AbaSelecionada = AbaDigitalizacao;
+        switch (perguntar())
+        {
+            case CloseConfirmation.Save:
+                return await Digitalizacao.SalvarAsync();
+            case CloseConfirmation.Discard:
+                Digitalizacao.Descartar();
+                return true;
+            default:
+                return false;
+        }
+    }
 
     /// Estado do toggle "Nitidez extra do texto" — inicializado da config PERSISTIDA
     /// (`AppConfig.NitidezExtra`) no construtor, então reabrir o diálogo sempre mostra o estado real,
@@ -126,8 +161,14 @@ public sealed partial class ConfiguracoesViewModel : ObservableObject
         AppConfig? config = null,
         Action<double>? applySupersampleFactor = null,
         Action<PosicaoMenuAnotacao>? aplicarPosicaoMenuAnotacao = null,
-        Action? abrirDefaultApps = null)
+        Action? abrirDefaultApps = null,
+        ConfiguracoesDigitalizacaoViewModel? digitalizacao = null,
+        int abaInicial = AbaGeral,
+        Func<Task>? prepararParaAtualizar = null,
+        Action? desfazerPreparo = null)
     {
+        _prepararParaAtualizar = prepararParaAtualizar;
+        _desfazerPreparo = desfazerPreparo;
         _confirmCloseAllDocuments = confirmCloseAllDocuments;
         _startInstaller = startInstaller;
         _shutdown = shutdown;
@@ -142,6 +183,10 @@ public sealed partial class ConfiguracoesViewModel : ObservableObject
         _applySupersampleFactor = applySupersampleFactor ?? (_ => { });
         _aplicarPosicaoMenuAnotacao = aplicarPosicaoMenuAnotacao ?? (_ => { });
         _abrirDefaultApps = abrirDefaultApps ?? DefaultAbrirDefaultApps;
+        // Digitalizar (Tarefa 6): a aba "Digitalização" — dependências do App (ServicosDaConfigDigitalizacao.Atual)
+        // ou inertes; tipo de mPdf.App.ViewModels (isento da varredura de UiPrompts: nenhum diálogo real escondido).
+        Digitalizacao = digitalizacao ?? ConfiguracoesDigitalizacaoViewModel.CriarPadrao(_config);
+        abaSelecionada = abaInicial;
         // Plano 17 (Task 3): estado inicial lido direto no campo -- NÃO dispara OnMenuAnotacaoNaBarraLateralChanged
         // (mesmo raciocínio de nitidezExtra: é o estado INICIAL, não uma mudança de UI).
         menuAnotacaoNaBarraLateral = _config.PosicaoMenuAnotacao == PosicaoMenuAnotacao.BarraLateral;
@@ -297,7 +342,7 @@ public sealed partial class ConfiguracoesViewModel : ObservableObject
     /// VerifiedUpdateFile` real (obtido pelo caminho legítimo `UpdateService.VerifyAndFinalize` sobre um
     /// arquivo real em disco), sem precisar de rede nenhuma para o passo de DOWNLOAD em si — ver
     /// `ConfiguracoesViewModelTests.ProsseguirComInstalacao_*`.
-    internal Task ProsseguirComInstalacaoAsync(UpdateService.VerifiedUpdateFile arquivo)
+    internal async Task ProsseguirComInstalacaoAsync(UpdateService.VerifiedUpdateFile arquivo)
     {
         // T3 (Plano 18): mensagem enxuta, mas com a nota discreta do UAC embutida -- o usuário precisa
         // saber que o 1 clique de permissão do Windows que vai aparecer em seguida é ESPERADO (instalador
@@ -306,14 +351,20 @@ public sealed partial class ConfiguracoesViewModel : ObservableObject
         {
             CaminhoArquivoBaixado = arquivo.CaminhoArquivo;
             Estado = ConfiguracoesEstado.AguardandoInstalacao;
-            return Task.CompletedTask;
+            return;
         }
 
         if (!_confirmCloseAllDocuments())
         {
             CaminhoArquivoBaixado = arquivo.CaminhoArquivo;
             Estado = ConfiguracoesEstado.AguardandoInstalacao;
-            return Task.CompletedTask;
+            return;
+        }
+
+        if (_prepararParaAtualizar is not null)
+        {
+            try { await _prepararParaAtualizar(); }
+            catch (Exception ex) { _logCrash(ex); }
         }
 
         // I3 (revisão de segurança/robustez, herdada da migração): `_startInstaller` (produção:
@@ -326,13 +377,14 @@ public sealed partial class ConfiguracoesViewModel : ObservableObject
         catch (Exception ex)
         {
             _logCrash(ex);
+            try { _desfazerPreparo?.Invoke(); }
+            catch (Exception ex2) { _logCrash(ex2); }
             CaminhoArquivoBaixado = arquivo.CaminhoArquivo;
             MensagemErro = $"Não foi possível iniciar a atualização. O arquivo baixado está em: {arquivo.CaminhoArquivo}";
             Estado = ConfiguracoesEstado.Erro;
-            return Task.CompletedTask;
+            return;
         }
 
         _shutdown();
-        return Task.CompletedTask;
     }
 }

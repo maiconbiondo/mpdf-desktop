@@ -79,6 +79,8 @@ public sealed partial class MainViewModel : ObservableObject
     // `ThrowOnSplitByRanges`, sem precisar forçar o motor REAL a lançar (caminho hoje inalcançável em
     // uso normal — ver comentário em Merge/Split abaixo).
     private readonly IPdfEditor _editor;
+    // Digitalizar (Tarefa 5): diálogo de digitalização — mesma disciplina de injeção via UiPrompts.
+    private readonly IDigitalizarDialogService _digitalizarDialog;
 
     // Reentrância entre comandos (revisão pós-Task 7): OpenFileCommand e OpenRecentCommand podem
     // disparar pro MESMO caminho dentro da janela assíncrona de OpenAsync (ex.: usuário clica Abrir
@@ -244,9 +246,11 @@ public sealed partial class MainViewModel : ObservableObject
         Func<IReadOnlyList<SigningCertificateInfo>>? listSigningCertificates = null,
         ISobreDialogService? sobreDialog = null,
         IConfiguracoesDialogService? configuracoesDialog = null,
-        ISignDialogService? signDialog = null)
+        ISignDialogService? signDialog = null,
+        IDigitalizarDialogService? digitalizarDialog = null)
     {
         _signDialog = signDialog;
+        _digitalizarDialog = digitalizarDialog ?? UiPrompts.CreateDigitalizarDialog();
         _dialogs = dialogs;
         _recent = recent;
         _notifyError = notifyError;
@@ -358,7 +362,7 @@ public sealed partial class MainViewModel : ObservableObject
     /// Abre um PDF de disco numa aba (ou só seleciona a aba, se já aberto). `caminhoRecente`: o que entra na lista
     /// de recentes (o próprio PDF; numa conversão, o arquivo ORIGINAL — o PDF temporário nunca vai para os recentes).
     /// Devolve a aba (nova ou já existente) ou null se a abertura falhou (já notificada) ou já estava em voo.
-    private async Task<DocumentViewModel?> AbrirPdfAsync(string path, string caminhoRecente)
+    private async Task<DocumentViewModel?> AbrirPdfAsync(string path, string? caminhoRecente)
     {
         // Dedupe (Task 7): mesmo caminho completo já aberto numa aba -> só seleciona, sem duplicar.
         // ANTES de tocar no arquivo (nem File.Exists) — se já está aberto, a leitura é desnecessária.
@@ -471,15 +475,18 @@ public sealed partial class MainViewModel : ObservableObject
             doc.IndicadorDeConversao = IniciarIndicadorDeConversao;
             Documents.Add(doc);
             SelectedDocument = doc;
-            _recent.Add(caminhoRecente);
-            OnPropertyChanged(nameof(RecentFiles));
+            if (caminhoRecente is not null) // Digitalizar T5: a aba digitalizada só entra nos recentes ao ser salva
+            {
+                _recent.Add(caminhoRecente);
+                OnPropertyChanged(nameof(RecentFiles));
+            }
             return doc;
         }
         catch (Exception ex)
         {
             // Recente que aponta pra um arquivo que não abre mais (movido/apagado) sai da lista —
             // continuar oferecendo um caminho morto no menu só gera outro erro na próxima tentativa.
-            RemoverDosRecentes(caminhoRecente);
+            if (caminhoRecente is not null) RemoverDosRecentes(caminhoRecente);
             _notifyError(PrefixoErroAbrir + ex.Message);
             return null;
         }
@@ -680,6 +687,96 @@ public sealed partial class MainViewModel : ObservableObject
         return Path.Combine(Path.GetTempPath(), "mPDF", $"open-{Guid.NewGuid():N}", fileName);
     }
 
+    // ---- Digitalizar (Tarefa 5): câmera de documentos / scanner -> aba NOVA -------------------------------
+    //
+    // Mesma receita das conversões (`OpenConvertedAsNewDocument`): o PDF montado pelo diálogo é gravado num
+    // `%TEMP%\mPDF\open-<guid>\` próprio (varrido como os demais `open-*`) e aberto como aba LIMPA, sem caminho do
+    // usuário (`NeedsSaveAs`): "Salvar" vira "Salvar como" sugerindo a última pasta salva (ou Documentos) +
+    // "<NomeSugerido>.pdf"; fechar sem salvar pergunta (`Pendente`); nada entra nos recentes até ser salvo.
+    // Entradas: botão da tela inicial, botão da barra (ícone "camera" — o "scan" é o OCR) e Ctrl+Shift+D.
+
+    /// Verdadeiro enquanto o diálogo de digitalização (ou a abertura do resultado) está em curso — desabilita o
+    /// comando em todas as entradas (nunca 2 diálogos / 2 câmeras).
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(DigitalizarCommand))]
+    private bool isDigitalizando;
+
+    private bool CanDigitalizar() => !IsDigitalizando;
+
+    [RelayCommand(CanExecute = nameof(CanDigitalizar))]
+    private async Task Digitalizar()
+    {
+        if (IsDigitalizando) return; // defesa em profundidade: chamada direta contornando o CanExecute
+        IsDigitalizando = true;
+        try
+        {
+            if (_digitalizarDialog.Digitalizar(_config) is not { } resultado) return; // cancelado: nada abre
+            await AbrirDigitalizacaoAsync(resultado);
+        }
+        finally { IsDigitalizando = false; }
+    }
+
+    /// Abre o resultado de uma digitalização numa aba nova (ver bloco acima). Devolve a aba, ou null se a gravação
+    /// temporária ou a abertura falharam (já notificadas em pt-BR).
+    internal const string MensagemFalhaAoAbrirDigitalizacao =
+        "Não foi possível abrir a digitalização: a pasta temporária do Windows está cheia ou sem permissão de gravação.";
+
+    internal async Task<DocumentViewModel?> AbrirDigitalizacaoAsync(ResultadoDigitalizacao resultado)
+    {
+        string nome = NomeDeArquivoSeguro(resultado.NomeSugerido);
+        string pastaTemp = Path.Combine(Path.GetTempPath(), "mPDF", $"open-{Guid.NewGuid():N}");
+        string tempPath = Path.Combine(pastaTemp, nome + ".pdf");
+        try
+        {
+            Directory.CreateDirectory(pastaTemp);
+            await Task.Run(() => DocumentSession.WriteNewFile(tempPath, resultado.Pdf));
+        }
+        catch (Exception ex)
+        {
+            // Revisão final (Minor 8): nada de ex.Message cru (pode vir em inglês) — frase do produto + CrashLog.
+            CrashLog.Append(ex);
+            ConversaoTemporaria.Apagar(pastaTemp);
+            _notifyError(MensagemFalhaAoAbrirDigitalizacao);
+            return null;
+        }
+        if (await AbrirPdfAsync(tempPath, caminhoRecente: null) is not { } doc)
+        {
+            ConversaoTemporaria.Apagar(pastaTemp);
+            return null;
+        }
+        if (resultado.OcrFalhou) _notifyInfo(Services.DigitalizacaoRapida.ServicoDigitalizacaoRapida.MensagemOcrFalhou);
+        doc.NeedsSaveAs = true;
+        doc.NomeSemArquivo = nome;
+        doc.PastaSugeridaParaSalvar = PastaParaSalvar();
+        doc.PastaTemporariaDeConversao = pastaTemp;
+        return doc;
+    }
+
+    /// Pasta sugerida no Salvar de uma aba sem arquivo: a do último "Salvar como" (se ainda existe), senão Documentos.
+    private string PastaParaSalvar()
+    {
+        try
+        {
+            if (_config.UltimaPastaSalvar is { Length: > 0 } ultima && Directory.Exists(ultima)) return ultima;
+        }
+        catch (Exception) { /* config ilegível: cai em Documentos */ }
+        return Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+    }
+
+    /// Lembra a pasta de um "Salvar como" bem-sucedido (best-effort: config travado não derruba o salvar).
+    private void LembrarPastaSalva(string caminho)
+    {
+        try { if (Path.GetDirectoryName(caminho) is { Length: > 0 } pasta) _config.UltimaPastaSalvar = pasta; }
+        catch (Exception) { /* preferência; o arquivo já foi salvo */ }
+    }
+
+    private static string NomeDeArquivoSeguro(string nome)
+    {
+        var invalidos = Path.GetInvalidFileNameChars();
+        var limpo = new string(nome.Select(c => invalidos.Contains(c) ? '-' : c).ToArray()).Trim().TrimEnd('.');
+        return limpo.Length > 0 ? limpo : "Digitalização";
+    }
+
     // ---- Task 5 (Plano 3a): "Editar uma cópia" -------------------------------------------------------
     //
     // Único caminho de edição pra um documento assinado: a precondição em
@@ -797,6 +894,7 @@ public sealed partial class MainViewModel : ObservableObject
             doc.Session.SaveAs(path);
             doc.NeedsSaveAs = false;
             ApagarTemporariaDaConversao(doc);
+            LembrarPastaSalva(path);
             _recent.Add(path);
             OnPropertyChanged(nameof(RecentFiles));
             return true;
@@ -846,7 +944,30 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
+    /// Digitalizar (Tarefa 6): fechar a janela com o ícone da bandeja ligado — DEPOIS do `ConfirmCloseAll` (que já
+    /// resolveu cada documento pendente), fecha todas as abas sem perguntar de novo e a janela só se esconde. Escondida
+    /// sem documento: nada fica preso em memória (sessão do PDFium, miniaturas) enquanto o mPDF mora no ícone.
+    public void DescartarTodosDocumentos()
+    {
+        foreach (var doc in Documents.ToArray())
+        {
+            Documents.Remove(doc);
+            doc.Dispose();
+        }
+        SelectedDocument = null;
+    }
+
     private static bool EmVoo(DocumentViewModel doc) => doc.IsSaving || doc.Session.IsEditInFlight;
+
+    /// Revisão final C1: algum documento exige o usuário (sujo, convertido/digitalizado sem arquivo, salvando) — o
+    /// pedido de encerramento do instalador é ignorado nesse caso (nunca descarta trabalho sem perguntar).
+    public bool TemDocumentosPendentes => Documents.Any(d => EmVoo(d) || Pendente(d));
+
+    /// Revisão final I1: ligados pelo App — encerram a Digitalização rápida e soltam o farol do instalador antes do
+    /// Process.Start do "Atualizar" (e voltam atrás se o instalador não abrir). Null nos testes.
+    public Func<Task>? PrepararParaAtualizar { get; set; }
+
+    public Action? DesfazerPreparoParaAtualizar { get; set; }
 
     /// Precisa de uma decisão do usuário antes de fechar (mesma regra de `TryResolveDirtyDocument`).
     private static bool Pendente(DocumentViewModel doc) => doc.IsDirty || doc.NeedsSaveAs;
@@ -973,6 +1094,7 @@ public sealed partial class MainViewModel : ObservableObject
             // não era temp-backed (o caso comum, `NeedsSaveAs` já false).
             doc.NeedsSaveAs = false;
             ApagarTemporariaDaConversao(doc);
+            LembrarPastaSalva(path);
             _recent.Add(path);
             OnPropertyChanged(nameof(RecentFiles));
         }
@@ -1238,7 +1360,10 @@ public sealed partial class MainViewModel : ObservableObject
     // instalador disparar a elevação. O relaunch do app pós-instalação é da seção `[Run]` do `mpdf.iss`
     // (`runasoriginaluser`), por isso `/NORESTART`.
     [RelayCommand]
-    private void Configuracoes()
+    private void Configuracoes() => AbrirConfiguracoes(ConfiguracoesViewModel.AbaGeral);
+
+    /// Digitalizar (Tarefa 6): o menu do ícone da bandeja abre direto na aba "Digitalização".
+    public void AbrirConfiguracoes(int aba)
     {
         var vm = new ConfiguracoesViewModel(
             confirmCloseAllDocuments: ConfirmCloseAll,
@@ -1256,7 +1381,10 @@ public sealed partial class MainViewModel : ObservableObject
             },
             // Plano 17 (Task 3): a opção de posição do menu de anotação aplica AO VIVO setando a flag
             // desta VM -- os bindings de Visibility da pílula flutuante e da tira do rail reagem na hora.
-            aplicarPosicaoMenuAnotacao: pos => MenuAnotacaoNaBarraLateral = pos == PosicaoMenuAnotacao.BarraLateral);
+            aplicarPosicaoMenuAnotacao: pos => MenuAnotacaoNaBarraLateral = pos == PosicaoMenuAnotacao.BarraLateral,
+            abaInicial: aba,
+            prepararParaAtualizar: PrepararParaAtualizar,
+            desfazerPreparo: DesfazerPreparoParaAtualizar);
         _configuracoesDialog.ShowConfiguracoesDialog(vm);
     }
 

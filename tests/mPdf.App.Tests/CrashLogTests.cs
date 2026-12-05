@@ -65,11 +65,21 @@ public class CrashLogTests : IDisposable
         finally { File.Delete(_dir); }
     }
 
-    [Fact] // DefaultDirectory/DefaultPath apontam pra %AppData%\mPDF\logs — mesma convenção de
-    // RecentFilesStore.DefaultDirectory/AppConfig.DefaultDirectory (pasta "mPDF" em ApplicationData).
-    public void DefaultDirectory_PointsUnderAppDataMPdfLogs()
+    [Fact] // DefaultDirectory/DefaultPath = <AppConfig.DefaultDirectory>\logs (%AppData%\mPDF\logs em produção).
+    public void DefaultDirectory_PointsUnderAppConfigDirectoryLogs()
     {
-        Assert.EndsWith(Path.Combine("mPDF", "logs"), CrashLog.DefaultDirectory);
+        Assert.Equal(Path.Combine(mPdf.Documents.AppConfig.DefaultDirectory, "logs"), CrashLog.DefaultDirectory);
         Assert.Equal(Path.Combine(CrashLog.DefaultDirectory, "erros.log"), CrashLog.DefaultPath);
+    }
+
+    [Fact] // Tarefa 7 do Digitalizar: fakes de teste apareciam no erros.log REAL (caminhos de produção com o
+           // registrador padrão). Sob o assembly de testes o log tem de ficar na pasta isolada de MPDF_CONFIG_DIR.
+    public void SobOsTestes_LogPadraoNuncaApontaParaOAppDataReal()
+    {
+        var real = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "mPDF");
+        Assert.False(CrashLog.DefaultDirectory.StartsWith(real, StringComparison.OrdinalIgnoreCase),
+            $"o log dos testes cairia no perfil real: {CrashLog.DefaultDirectory}");
+        Assert.StartsWith(Path.GetFullPath(Path.GetTempPath()), Path.GetFullPath(CrashLog.DefaultDirectory),
+            StringComparison.OrdinalIgnoreCase);
     }
 }

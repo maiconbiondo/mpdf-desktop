@@ -12,16 +12,18 @@
     <DockPanel Background="{DynamicResource Cor.FundoViewer}">
         <!-- ░░░ BARRA DE AÇÕES (#1A1C29) ░░░ -->
         <Border DockPanel.Dock="Top" Background="{DynamicResource Cor.Superficie}"
-                BorderBrush="{DynamicResource Cor.BordaSutil}" BorderThickness="0,0,0,1" Padding="16,10">
+                BorderBrush="{DynamicResource Cor.BordaSutil}" BorderThickness="0,0,0,1" Padding="16,7">
             <Grid>
+                <!-- Digitalizar (Tarefa 6): as ações QUEBRAM em duas linhas quando falta largura (1200 px com o painel de
+                     miniaturas aberto deixa ~900 px; a barra inteira pede ~1100) — nada cortado, Concluir sempre à vista. -->
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="12"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
                 <!-- Ações à esquerda -->
-                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                <WrapPanel x:Name="AcoesDoOrganizador" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Command="{Binding Organizer.RotateSelectedCommand}" ToolTip="Girar 90° as páginas selecionadas" Style="{DynamicResource mPdf.Organizador.Acao}">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock FontFamily="{DynamicResource Fonte.Phosphor}" FontSize="14" Text="{icons:PhosphorIcon arrow-clockwise}" VerticalAlignment="Center"/>
@@ -35,7 +37,7 @@
                         </StackPanel>
                     </Button>
 
-                    <Border Style="{DynamicResource mPdf.Divisoria.Vertical}" Height="20" Margin="2,0,8,0"/>
+                    <Border Style="{DynamicResource mPdf.Divisoria.Vertical}" Height="20" Margin="2,0,8,0" VerticalAlignment="Center"/>
 
                     <!-- Drag-reorder v1 = botões (decisão registrada no relatório) — habilitados só com
                          EXATAMENTE 1 página selecionada e fora dos extremos (OrganizerViewModel.CanMove*). -->
@@ -52,7 +54,7 @@
                         </StackPanel>
                     </Button>
 
-                    <Border Style="{DynamicResource mPdf.Divisoria.Vertical}" Height="20" Margin="2,0,8,0"/>
+                    <Border Style="{DynamicResource mPdf.Divisoria.Vertical}" Height="20" Margin="2,0,8,0" VerticalAlignment="Center"/>
 
                     <!-- Extrair (QUALQUER seleção — leitura pura, funciona até assinado) / Inserir (gated CanEdit). -->
                     <Button Command="{Binding Organizer.ExtractSelectedCommand}" ToolTip="Extrair páginas selecionadas para um novo arquivo" Style="{DynamicResource mPdf.Organizador.Acao}">
@@ -67,8 +69,18 @@
                             <TextBlock Text="Inserir" Margin="7,0,0,0" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
+                    <!-- Digitalizar (Tarefa 5): as folhas digitalizadas entram na MESMA posição do Inserir (após a última
+                         selecionada, ou no fim). -->
+                    <Button x:Name="BtnInserirDigitalizacao" Command="{Binding Organizer.InsertScanCommand}"
+                            ToolTip="Inserir páginas digitalizadas (câmera de documentos ou scanner) após a última selecionada, ou no fim"
+                            Style="{DynamicResource mPdf.Organizador.Acao}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock FontFamily="{DynamicResource Fonte.Phosphor}" FontSize="14" Text="{icons:PhosphorIcon camera}" VerticalAlignment="Center"/>
+                            <TextBlock Text="Digitalizar…" Margin="7,0,0,0" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
 
-                    <Border Style="{DynamicResource mPdf.Divisoria.Vertical}" Height="20" Margin="2,0,8,0"/>
+                    <Border Style="{DynamicResource mPdf.Divisoria.Vertical}" Height="20" Margin="2,0,8,0" VerticalAlignment="Center"/>
 
                     <!-- Plano 25: impor em folhas (livreto / N páginas por folha / escala) e salvar como PDF
                          (ou imprimir) — abre o diálogo de imposição com prévia. Comando no DocumentViewModel. -->
@@ -78,7 +90,7 @@
                             <TextBlock Text="Impor em folhas" Margin="7,0,0,0" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
-                </StackPanel>
+                </WrapPanel>
 
                 <!-- Contagem + Concluir à direita -->
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">

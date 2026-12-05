@@ -10,6 +10,46 @@ public class AppConfigTests : IDisposable
     private readonly string _dir = Path.Combine(Path.GetTempPath(), $"mpdf-cfg-{Guid.NewGuid():N}");
     public void Dispose() { try { Directory.Delete(_dir, true); } catch { } }
 
+    // Revisão final (Minor 13): o atalho global e o fechar-para-a-bandeja leem o config enquanto as Configurações
+    // gravam. Uma leitura no meio de uma gravação não pode cair no padrão (IniciarComWindows=false fecharia o mPDF em
+    // vez de escondê-lo) nem lançar IOException no WndProc do atalho.
+    [Fact]
+    public void LeiturasDuranteGravacoes_NuncaCaemNoPadrao_NemLancam()
+    {
+        var escritor = new AppConfig(_dir);
+        escritor.Autor = "inicial";
+        var leitor = new AppConfig(_dir);
+        Exception? erro = null;
+        int padroes = 0;
+        using var parar = new CancellationTokenSource();
+        var leitura = Task.Run(() =>
+        {
+            try
+            {
+                while (!parar.IsCancellationRequested)
+                    if (leitor.Autor is null) Interlocked.Increment(ref padroes);
+            }
+            catch (Exception ex) { erro = ex; }
+        });
+        for (int i = 0; i < 300; i++) escritor.Autor = "autor " + i; // cada gravação reescreve o arquivo inteiro
+        parar.Cancel();
+        leitura.Wait(TimeSpan.FromSeconds(30));
+        Assert.Null(erro);
+        Assert.Equal(0, padroes);
+        Assert.Equal("autor 299", new AppConfig(_dir).Autor);
+        Assert.Equal(["config.json"], Directory.GetFiles(_dir).Select(f => Path.GetFileName(f)!).ToArray()); // sem .tmp
+    }
+
+    [Fact]
+    public void ArquivoTravadoPorOutroProcesso_LeituraDevolveOUltimoValorBom_EmVezDoPadrao()
+    {
+        var c = new AppConfig(_dir);
+        c.CriarBackup = false;
+        Assert.False(c.CriarBackup); // lido com sucesso: vira o último valor bom
+        using (new FileStream(Path.Combine(_dir, "config.json"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            Assert.False(c.CriarBackup); // padrão seria true
+    }
+
     [Fact] // default seguro: CriarBackup=true mesmo sem config.json existente ainda (1º uso do app)
     public void CriarBackup_DefaultsToTrue_WhenNoConfigFileExists()
     {
@@ -388,5 +428,146 @@ public class AppConfigTests : IDisposable
         Assert.False(config.CriarBackup); // campos antigos continuam lendo certo
         Assert.Equal("Fulano", config.Autor);
         Assert.Equal(ThemeMode.Claro, config.ThemeMode);
+    }
+
+    // Digitalizar (Tarefa 4): opções do diálogo (modo MANUAL) — separadas das do modo rápido (Tarefa 6).
+    [Fact]
+    public void DigitalizacaoManual_DefaultsSemConfig_OcrLigadoEResto_Nulo()
+    {
+        var o = new AppConfig(_dir).DigitalizacaoManual;
+        Assert.True(o.Ocr);
+        Assert.Null(o.DispositivoId);
+        Assert.Null(o.Origem);
+        Assert.Null(o.Modo);
+        Assert.Equal(0, o.Dpi);
+        Assert.Null(o.Papel);
+    }
+
+    [Fact]
+    public void DigitalizacaoManual_PersisteEntreInstancias_SemMexerNosOutrosCampos()
+    {
+        var c1 = new AppConfig(_dir) { ThemeMode = ThemeMode.Claro };
+        c1.DigitalizacaoManual = new OpcoesDigitalizacaoManual("cam-1", "Alimentador", "PretoEBranco", 300, "Carta", false);
+        var c2 = new AppConfig(_dir);
+        Assert.Equal(new OpcoesDigitalizacaoManual("cam-1", "Alimentador", "PretoEBranco", 300, "Carta", false), c2.DigitalizacaoManual);
+        Assert.Equal(ThemeMode.Claro, c2.ThemeMode);
+    }
+
+    [Fact]
+    public void DigitalizacaoManual_ConfigAntigoSemOCampo_CaiNoPadrao()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(Path.Combine(_dir, "config.json"), "{\"CriarBackup\":false}");
+        var c = new AppConfig(_dir);
+        Assert.True(c.DigitalizacaoManual.Ocr);
+        Assert.False(c.CriarBackup);
+    }
+
+    [Fact]
+    public void UltimaPastaSalvar_NuloSemConfigEAntigo_PersisteSemMexerNosOutros()
+    {
+        Assert.Null(new AppConfig(_dir).UltimaPastaSalvar);
+        var c1 = new AppConfig(_dir) { ThemeMode = ThemeMode.Claro };
+        c1.UltimaPastaSalvar = @"C:\Pasta\Salvos";
+        var c2 = new AppConfig(_dir);
+        Assert.Equal(@"C:\Pasta\Salvos", c2.UltimaPastaSalvar);
+        Assert.Equal(ThemeMode.Claro, c2.ThemeMode);
+        File.WriteAllText(Path.Combine(_dir, "config.json"), "{\"CriarBackup\":false}");
+        Assert.Null(new AppConfig(_dir).UltimaPastaSalvar);
+    }
+    // Digitalizar (Tarefa 6): opções da Digitalização rápida — campo PRÓPRIO, separado do modo manual.
+    [Fact]
+    public void DigitalizacaoRapida_DefaultsSemConfig()
+    {
+        var o = new AppConfig(_dir).DigitalizacaoRapida;
+        Assert.Null(o.DispositivoId);
+        Assert.Null(o.Modo);            // null = Tons de cinza
+        Assert.Equal(0, o.Dpi);         // 0 = padrão do modo (scanner)
+        Assert.Null(o.Origem);          // null = Vidro
+        Assert.Null(o.Papel);           // null = Automático
+        Assert.True(o.Ocr);
+        Assert.Null(o.Pasta);           // null = Documentos\Digitalizações
+        Assert.Null(o.PadraoNome);      // null = "Digitalização {data} {hora}"
+        Assert.Null(o.Clique);          // null = 1 clique = 1 PDF
+        Assert.False(o.IniciarComWindows);
+        Assert.Null(o.Atalho);          // null = Ctrl+Alt+D
+        Assert.Null(o.Sensibilidade);   // null = Normal
+    }
+
+    [Fact]
+    public void DigitalizacaoRapida_PersisteEntreInstancias_SemMexerNoManualNemNosOutros()
+    {
+        var c1 = new AppConfig(_dir) { ThemeMode = ThemeMode.Claro };
+        c1.DigitalizacaoManual = new OpcoesDigitalizacaoManual("cam-1", Modo: "Colorido");
+        var r = new OpcoesDigitalizacaoRapida("scan-9", "PretoEBranco", 300, "Alimentador", "Carta", false,
+            @"D:\Scans", "Doc {seq}", "Lote", true, "Ctrl+Shift+F9", "Alta");
+        c1.DigitalizacaoRapida = r;
+        var c2 = new AppConfig(_dir);
+        Assert.Equal(r, c2.DigitalizacaoRapida);
+        Assert.Equal(new OpcoesDigitalizacaoManual("cam-1", Modo: "Colorido"), c2.DigitalizacaoManual);
+        Assert.Equal(ThemeMode.Claro, c2.ThemeMode);
+    }
+
+    [Fact]
+    public void DigitalizacaoRapida_ConfigAntigoSemOCampo_CaiNoPadrao()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(Path.Combine(_dir, "config.json"), "{\"CriarBackup\":false}");
+        var c = new AppConfig(_dir);
+        Assert.Equal(new OpcoesDigitalizacaoRapida(), c.DigitalizacaoRapida);
+        Assert.False(c.CriarBackup);
+    }
+
+    // T7 (pedido do teste real): a pasta escolhida — e as outras opções da Digitalização rápida — sobrevivem a uma
+    // ATUALIZAÇÃO. O instalador não toca em %AppData%\mPDF (mpdf.iss); o que resta é o formato: um config.json gravado
+    // pela versão ANTERIOR (sem os campos novos, como "Giro") tem de ser lido inteiro pela nova, e campos que esta versão
+    // não conhece (de uma versão mais nova, ou removidos) não podem zerar a pasta.
+    private const string BlocoDaVersaoAnterior = """
+        {"CriarBackup":true,"Autor":null,"ThemeMode":1,"DigitalizacaoRapida":{"DispositivoId":"\\\\?\\usb#vid_046d&pid_085b",
+        "Modo":"Colorido","Dpi":300,"Origem":null,"Papel":"Carta","Ocr":false,"Pasta":"D:\\Scans\\Contratos",
+        "PadraoNome":"Contrato {seq}","Clique":"Lote","IniciarComWindows":true,"Atalho":"Ctrl+Shift+F9","Sensibilidade":"Alta"}}
+        """;
+
+    [Fact]
+    public void DigitalizacaoRapida_ConfigDaVersaoAnterior_MantemAPastaETodasAsOpcoes()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(Path.Combine(_dir, "config.json"), BlocoDaVersaoAnterior);
+        var o = new AppConfig(_dir).DigitalizacaoRapida;
+        Assert.Equal(new OpcoesDigitalizacaoRapida(@"\\?\usb#vid_046d&pid_085b", "Colorido", 300, null, "Carta", false,
+            @"D:\Scans\Contratos", "Contrato {seq}", "Lote", true, "Ctrl+Shift+F9", "Alta", Giro: null), o);
+    }
+
+    [Fact]
+    public void DigitalizacaoRapida_CamposDesconhecidosEFaltando_NaoZeramAPasta()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(Path.Combine(_dir, "config.json"), """
+            {"CampoDoFuturo":[1,2],"DigitalizacaoRapida":{"Pasta":"E:\\Digitalizações","OpcaoDoFuturo":{"x":1},
+            "Giro":"Esquerda","PadraoNome":"Nota {data}"}}
+            """);
+        var o = new AppConfig(_dir).DigitalizacaoRapida;
+        Assert.Equal(@"E:\Digitalizações", o.Pasta);
+        Assert.Equal("Nota {data}", o.PadraoNome);
+        Assert.Equal("Esquerda", o.Giro);
+        Assert.True(o.Ocr);     // faltando = padrão do parâmetro (OCR ligado), não false
+        Assert.Null(o.Atalho);  // faltando = Ctrl+Alt+D, não "sem atalho"
+    }
+
+    [Fact]
+    public void DigitalizacaoRapida_GravarOutraOpcaoDepoisDaAtualizacao_NaoPerdeOBloco()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(Path.Combine(_dir, "config.json"), BlocoDaVersaoAnterior);
+        var c = new AppConfig(_dir) { ThemeMode = ThemeMode.Escuro, UltimaPastaSalvar = @"C:\Saidas" };
+        c.DigitalizacaoManual = new OpcoesDigitalizacaoManual(Modo: "PretoEBranco");
+        var o = new AppConfig(_dir).DigitalizacaoRapida;
+        Assert.Equal(@"D:\Scans\Contratos", o.Pasta);
+        Assert.Equal("Contrato {seq}", o.PadraoNome);
+        Assert.Equal("Ctrl+Shift+F9", o.Atalho);
+        Assert.True(o.IniciarComWindows);
+        // o campo novo grava e volta junto com o resto
+        new AppConfig(_dir).DigitalizacaoRapida = o with { Giro = "MeiaVolta" };
+        Assert.Equal(o with { Giro = "MeiaVolta" }, new AppConfig(_dir).DigitalizacaoRapida);
     }
 }

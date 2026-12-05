@@ -159,6 +159,8 @@ public class UiPromptsGuardTests
         AssertFactorySwapped<ThrowingOcrProgressService>(() => UiPrompts.CreateOcrProgress(), nameof(UiPrompts.CreateOcrProgress));
         // Task 7 (SDD "Salvar como PDF/A"):
         AssertFactorySwapped<ThrowingPdfADialogService>(() => UiPrompts.CreatePdfADialog(), nameof(UiPrompts.CreatePdfADialog));
+        // Digitalizar (Tarefa 5):
+        AssertFactorySwapped<ThrowingDigitalizarDialogService>(() => UiPrompts.CreateDigitalizarDialog(), nameof(UiPrompts.CreateDigitalizarDialog));
     }
 
     private static string A4Path => Path.Combine(Fixtures.Root, "fixture-a4.pdf");

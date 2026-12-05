@@ -5,6 +5,8 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
 using mPdf.App.Services;
+using mPdf.App.Services.DigitalizacaoRapida;
+using Microsoft.Toolkit.Uwp.Notifications;
 
 namespace mPdf.App;
 
@@ -56,6 +58,16 @@ public partial class App : Application
     // Best-effort (ver `SilentUpdateInstaller.AcquireAppMutex`): uma falha ao criar o objeto Global NUNCA
     // pode impedir o app de abrir.
     private Mutex? _updateAppMutex;
+
+    // Digitalizar (Tarefa 6): Digitalização rápida (ícone da bandeja, atalho global, Run, notificações) — só na
+    // instância primária; null se a montagem falhou (o mPDF abre normalmente sem ela).
+    private DigitalizacaoRapidaNoApp? _rapida;
+
+    // Revisão final (C1, I1, I2): a ordem dos passos de saída (Sair do ícone, "Atualizar", pedido do instalador) mora no
+    // SaidaDoApp (testado com fakes); aqui só os delegates. O ouvinte escuta o evento GLOBAL "encerrar para atualizar"
+    // que o [Code] do mpdf.iss sinaliza antes de conferir o farol `_updateAppMutex`.
+    private SaidaDoApp? _saida;
+    private OuvinteDeEncerramento? _ouvinteDeEncerramento;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -115,6 +127,31 @@ public partial class App : Application
             return;
         }
 
+        // Digitalizar (Tarefa 6): argumentos do modo rápido (ver ArgumentosDeInicio). `--limpar-notificacoes` é da
+        // desinstalação: limpa e sai, sem instância única nem janela.
+        var inicio = ArgumentosDeInicio.Ler(e.Args);
+        if (inicio.LimparNotificacoes)
+        {
+            DigitalizacaoRapidaNoApp.LimparNotificacoes();
+            Shutdown();
+            return;
+        }
+        // `-ToastActivated`: o Windows relançou o exe por um clique num toast com o mPDF FECHADO (com ele aberto, o
+        // clique chega direto no OnActivated da primária). Espera a ativação (até 5 s): "Abrir pasta" só abre o
+        // Explorer e sai; "Abrir arquivo" vira um caminho puro que segue pela instância única como um .pdf do Explorer.
+        string? arquivoDoToast = null;
+        if (inicio.ToastAtivado)
+        {
+            var decisao = EsperarAtivacaoDoToast(TimeSpan.FromSeconds(5));
+            if (decisao.PastaParaMostrar is { } pasta)
+            {
+                DigitalizacaoRapidaNoApp.MostrarNaPasta(pasta);
+                Shutdown();
+                return;
+            }
+            arquivoDoToast = decisao.LinhaParaPrimaria;
+        }
+
         // v2.13.0 — verbo /assinar <pdf> (chamado pelo mOffice depois de exportar um PDF). Roteado AQUI,
         // na mesma posição do /print (ANTES da instância única), mas NÃO é efêmero: o PDF abre numa aba
         // do editor e o comando de assinar do documento roda em seguida. Sem caminho -> erro e sai. Com
@@ -144,7 +181,7 @@ public partial class App : Application
         // classe).
         string? argPath = e.Args.Length > 0 && IsSupportedOpenArgument(e.Args[0])
             ? e.Args[0]
-            : null;
+            : arquivoDoToast;
 
         // Instância única ANTES de qualquer outra coisa: se o mutex nomeado já está tomado, esta é uma
         // instância SECUNDÁRIA — `TryAcquire` já encaminha `argPath` (se houver) pro pipe da PRIMÁRIA
@@ -174,9 +211,11 @@ public partial class App : Application
         // normal (só perde a proteção de instância única NESTA sessão).
         // v2.13.0: com /assinar, o que vai pro pipe é a linha de COMANDO (argPath é null nesse caso —
         // args[0] é "/assinar", que não passa em IsSupportedOpenArgument).
+        // Digitalizar (Tarefa 6): sem arquivo nem comando, encaminha `?digitalizar|` / `?bandeja|` / `?mostrar|` (a
+        // primária pode estar escondida no ícone — abrir o mPDF de novo mostra a janela).
         string? linhaParaEncaminhar = comandoInicial is { } cmdEnc
             ? ProtocoloInstanciaUnica.MontarLinha(cmdEnc.Verbo, cmdEnc.Caminho)
-            : argPath;
+            : argPath ?? inicio.LinhaParaPrimaria;
         if (!SingleInstanceLaunchGate.ShouldContinueLaunch(_singleInstance, linhaParaEncaminhar, CrashLog.Append))
         {
             Shutdown();
@@ -190,8 +229,13 @@ public partial class App : Application
         // objeto no namespace `Global\`), registra em CrashLog (chamável mesmo antes dos handlers de crash
         // abaixo) e SEGUE: uma falha aqui só significa que o instalador não vai esperar por este mutex
         // (recai no fechamento por janela do `CloseApplications`), nunca impedir o app de abrir.
-        try { _updateAppMutex = SilentUpdateInstaller.AcquireAppMutex(); }
-        catch (Exception ex) { CrashLog.Append(ex); }
+        AdquirirFarolDoInstalador();
+
+        // Revisão final C1: escuta o pedido do instalador (todas as sessões). Melhor esforço: sem o evento, o mPDF abre
+        // do mesmo jeito (só a atualização silenciosa com o mPDF aberto volta a depender do usuário fechar).
+        if (SinalDeEncerramentoGlobal.AbrirOuCriar(SingleInstanceNames.EncerrarParaAtualizarEventName) is { } sinal)
+            _ouvinteDeEncerramento = new OuvinteDeEncerramento(sinal,
+                () => Dispatcher.BeginInvoke(new Action(() => _ = AoPedidoDeAtualizacaoAsync())));
 
         // Plano 14 (Task 1): aplica o TEMA persistido (AppConfig.ThemeMode, default Escuro) ANTES da
         // MainWindow do StartupUri ser materializada (o framework só a cria DEPOIS que este OnStartup
@@ -205,6 +249,35 @@ public partial class App : Application
         DispatcherUnhandledException += OnDispatcherUnhandledException;
         TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
         AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
+
+        // Digitalizar (Tarefa 6): a janela é criada AQUI (sem StartupUri) para poder nascer escondida no `--bandeja`
+        // / `--digitalizar`. Fecha o app quando ELA fecha (não quando a última janela fecha: o diálogo de
+        // configurações aberto pelo ícone, com a janela escondida, não pode encerrar o mPDF ao fechar).
+        var janela = new MainWindow();
+        MainWindow = janela;
+        ShutdownMode = ShutdownMode.OnMainWindowClose;
+        try
+        {
+            _rapida = new DigitalizacaoRapidaNoApp(Dispatcher, MostrarJanela,
+                () => janela.ViewModel.AbrirConfiguracoes(ViewModels.ConfiguracoesViewModel.AbaDigitalizacao), SairAsync);
+            // Revisão final I8: sem ícone (Shell_NotifyIcon falhou) nunca esconde — nem ao fechar, nem no --bandeja.
+            janela.EsconderAoFechar = () => _rapida is { } r && PoliticaDaBandeja.EsconderAoFechar(r.LerConfig(), r.TemIcone);
+            ToastNotificationManagerCompat.OnActivated += OnToastActivated;
+        }
+        catch (Exception ex) { CrashLog.Append(ex); _rapida?.Dispose(); _rapida = null; }
+        _saida = new SaidaDoApp(_rapida?.Servico,
+            confirmarPendentes: () => janela.ViewModel.ConfirmCloseAll(),
+            temPendentes: () => janela.ViewModel.TemDocumentosPendentes,
+            modalAberto: () => System.Windows.Interop.ComponentDispatcher.IsThreadModal,
+            fecharSemPerguntar: () => janela.FecharDeVerdade(semPerguntar: true),
+            liberarFarol: LiberarFarolDoInstalador,
+            readquirirFarol: AdquirirFarolDoInstalador);
+        janela.ViewModel.PrepararParaAtualizar = _saida.PrepararParaAtualizarAsync;
+        janela.ViewModel.DesfazerPreparoParaAtualizar = _saida.DesfazerPreparo;
+        bool escondida = PoliticaDaBandeja.IniciarEscondida(inicio, argPath is not null || comandoInicial is not null, _rapida?.TemIcone == true);
+        if (!escondida) janela.Show();
+        if (inicio.Digitalizar && _rapida is { } rapida)
+            Dispatcher.BeginInvoke(new Action(rapida.Acionar), DispatcherPriority.ContextIdle);
 
         if (argPath is not null)
         {
@@ -257,6 +330,7 @@ public partial class App : Application
     private async Task HandleExternalPathAsync(string path)
     {
         if (Application.Current.MainWindow is not mPdf.App.MainWindow mw) return;
+        if (!mw.IsVisible) mw.Show(); // Tarefa 6: pode estar escondida no ícone da bandeja
         await mw.ViewModel.OpenPath(path);
         if (mw.WindowState == WindowState.Minimized) mw.WindowState = WindowState.Normal;
         // Limite do SO (documentado no brief da Task 1): o Windows pode recusar o foreground lock e só
@@ -268,7 +342,99 @@ public partial class App : Application
     /// v2.13.0: uma instância secundária encaminhou um COMANDO (`/assinar` com o mPDF já aberto). Mesmo
     /// marshal pra UI de `OnPathReceivedFromOtherInstance`.
     private void OnCommandReceivedFromOtherInstance(ComandoInstancia comando) =>
-        Dispatcher.BeginInvoke(new Action(() => _ = HandleExternalCommandAsync(comando)));
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            // Digitalizar (Tarefa 6): verbos sem caminho são do App (janela/ícone), não do MainViewModel.
+            switch (comando.Verbo)
+            {
+                case VerboInstancia.Mostrar: MostrarJanela(); return;
+                case VerboInstancia.Bandeja: return; // o ícone já existe nesta primária
+                case VerboInstancia.Digitalizar: _rapida?.Acionar(); return;
+                default: _ = HandleExternalCommandAsync(comando); return;
+            }
+        }));
+
+    /// "Abrir mPDF" no menu do ícone e `?mostrar|`: mostra/restaura a janela (escondida no ícone ou minimizada).
+    private void MostrarJanela()
+    {
+        if (Application.Current.MainWindow is not mPdf.App.MainWindow mw) return;
+        if (!mw.IsVisible)
+        {
+            // Revisão final (Minor 16): com o processo vivo por semanas no ícone, a varredura dos temporários órfãos
+            // (open-*/scan-*) não pode esperar o próximo login. Escondida não há aba aberta: nada em uso é varrido.
+            _ = Task.Run(() =>
+            {
+                try { mPdf.Documents.DocumentSession.SweepOrphanConvertedImageDirectories(); }
+                catch (Exception ex) { CrashLog.Append(ex); }
+            });
+            mw.Show();
+        }
+        if (mw.WindowState == WindowState.Minimized) mw.WindowState = WindowState.Normal;
+        mw.Activate();
+    }
+
+    /// "Sair" no menu do ícone (revisão final I2): pergunta pelos documentos pendentes PRIMEIRO; só então finaliza um
+    /// lote em andamento (salva as páginas) e fecha DE VERDADE sem perguntar de novo. Cancelar = o motor nem é encerrado
+    /// (ícone e atalho continuam funcionando). Fechar a MainWindow encerra o app (OnMainWindowClose).
+    private async Task SairAsync()
+    {
+        if (_saida is { } s) await s.SairAsync();
+        else Shutdown();
+    }
+
+    /// Revisão final C1: o instalador pediu (evento global). Instância sem pendências salva o lote, solta tudo e sai.
+    private async Task AoPedidoDeAtualizacaoAsync()
+    {
+        try { if (_saida is { } s) await s.AoPedidoDeAtualizacaoAsync(); }
+        catch (Exception ex) { CrashLog.Append(ex); }
+    }
+
+    /// Plano 18 (Task 2): farol `Global\` de presença para o instalador. Best-effort — sem privilégio para criar o objeto
+    /// `Global\`, o app abre do mesmo jeito.
+    private void AdquirirFarolDoInstalador()
+    {
+        if (_updateAppMutex is not null) return;
+        try { _updateAppMutex = SilentUpdateInstaller.AcquireAppMutex(); }
+        catch (Exception ex) { CrashLog.Append(ex); }
+    }
+
+    /// Revisão final I1/C1: solta o farol ANTES do instalador conferir (o último handle fechado destrói o objeto nomeado).
+    private void LiberarFarolDoInstalador()
+    {
+        var m = _updateAppMutex;
+        _updateAppMutex = null;
+        m?.Dispose();
+    }
+
+    /// Clique num toast com o mPDF aberto (thread do ativador COM): "Abrir pasta" = Explorer; "Abrir arquivo" (botão
+    /// ou corpo do toast) = abre na janela, mostrando-a se estiver escondida no ícone.
+    private void OnToastActivated(ToastNotificationActivatedEventArgsCompat a)
+    {
+        var decisao = RoteadorDeAtivacaoDoToast.Decidir(a.Argument);
+        if (decisao.PastaParaMostrar is { } pasta) DigitalizacaoRapidaNoApp.MostrarNaPasta(pasta);
+        else if (decisao.LinhaParaPrimaria is { } arquivo)
+            Dispatcher.BeginInvoke(new Action(() => _ = HandleExternalPathAsync(arquivo)));
+    }
+
+    /// `-ToastActivated` (processo novo, mPDF estava fechado): espera o argumento do clique (o ativador COM o entrega
+    /// numa thread própria logo depois que alguém assina o evento). Sem nada em 5 s = abre o mPDF normalmente.
+    private static RoteadorDeAtivacaoDoToast.Decisao EsperarAtivacaoDoToast(TimeSpan prazo)
+    {
+        string? argumento = null;
+        using var chegou = new ManualResetEventSlim();
+        void AoAtivar(ToastNotificationActivatedEventArgsCompat a) { argumento = a.Argument; chegou.Set(); }
+        try
+        {
+            ToastNotificationManagerCompat.OnActivated += AoAtivar;
+            chegou.Wait(prazo);
+        }
+        catch (Exception ex) { CrashLog.Append(ex); }
+        finally
+        {
+            try { ToastNotificationManagerCompat.OnActivated -= AoAtivar; } catch (Exception ex) { CrashLog.Append(ex); }
+        }
+        return RoteadorDeAtivacaoDoToast.Decidir(argumento);
+    }
 
     private async Task HandleExternalCommandAsync(ComandoInstancia comando)
     {
@@ -282,11 +448,23 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        _ouvinteDeEncerramento?.Dispose();
+        // Revisão final (Minor 2): a instância única sai ANTES de esperar o lote — um duplo clique num PDF (ou o toque
+        // num toast) durante a saída sobe uma instância nova em vez de ir para o pipe de quem está morrendo.
         _singleInstance?.Dispose();
+        _singleInstance = null;
+        // Digitalizar (Tarefa 6): lote em andamento é finalizado (salva, sem OCR; estourou o prazo do motor = imagens)
+        // antes de sair; depois some o ícone e o atalho.
+        if (_rapida is { } r)
+        {
+            try { ToastNotificationManagerCompat.OnActivated -= OnToastActivated; } catch (Exception ex) { CrashLog.Append(ex); }
+            r.Encerrar(TimeSpan.FromSeconds(15));
+            r.Dispose();
+        }
         // Plano 18 (Task 2): libera o mutex `Global\` de presença — o último handle a fechar destrói o
         // objeto nomeado, sinalizando ao instalador (que espera por ele via `CloseApplications`) que pode
         // prosseguir com a troca dos arquivos.
-        _updateAppMutex?.Dispose();
+        LiberarFarolDoInstalador();
         base.OnExit(e);
     }
 

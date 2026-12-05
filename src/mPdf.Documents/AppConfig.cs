@@ -27,6 +27,43 @@ public enum PosicaoMenuAnotacao
     BarraLateral,
 }
 
+/// Opções do diálogo Digitalizar no modo manual (Tarefa 4). Os enums da digitalização moram em mPdf.App (que este
+/// assembly não pode referenciar), então os campos são texto/número: `Origem` = Vidro/Alimentador/
+/// AlimentadorFrenteEVerso, `Modo` = Colorido/TonsDeCinza/PretoEBranco, `Papel` = A4/Carta/Oficio (null =
+/// Automático), `Dpi` 0 = padrão do modo. Um valor que o App não reconhece cai no padrão (nunca lança).
+public sealed record OpcoesDigitalizacaoManual(
+    string? DispositivoId = null,
+    string? Origem = null,
+    string? Modo = null,
+    int Dpi = 0,
+    string? Papel = null,
+    bool Ocr = true);
+
+/// Opções da Digitalização rápida (Tarefa 6) — modo sem janela, disparado pelo ícone da bandeja ou pelo atalho global.
+/// Campo PRÓPRIO, separado de <see cref="OpcoesDigitalizacaoManual"/> (o diálogo). Mesma regra de texto/número (os enums
+/// moram em mPdf.App) e mesma tolerância: null/valor desconhecido = padrão, nunca lança.
+/// Padrões: `Modo` null = TonsDeCinza; `Dpi` 0 = padrão do modo (scanner); `Origem` null = Vidro; `Papel` null =
+/// Automático; OCR ligado; `Pasta` null = Documentos\Digitalizações (criada no 1º uso); `PadraoNome` null =
+/// "Digitalização {data} {hora}"; `Clique` null = "UmClique" (1 clique = 1 PDF; a outra opção é "Lote"); Iniciar com o
+/// Windows desligado; `Atalho` null = "Ctrl+Alt+D" ("" = sem atalho); `Sensibilidade` null = "Normal" (Baixa/Alta, só
+/// para a captura automática do Lote); `Giro` null = "Automatico" (pelo texto, só com OCR; os giros fixos são
+/// NaoGirar/Direita/MeiaVolta/Esquerda — T7). Campo novo no FIM com default: um config.json antigo sem ele continua
+/// valendo (System.Text.Json usa o default do parâmetro), e nenhum outro campo (a pasta!) muda.
+public sealed record OpcoesDigitalizacaoRapida(
+    string? DispositivoId = null,
+    string? Modo = null,
+    int Dpi = 0,
+    string? Origem = null,
+    string? Papel = null,
+    bool Ocr = true,
+    string? Pasta = null,
+    string? PadraoNome = null,
+    string? Clique = null,
+    bool IniciarComWindows = false,
+    string? Atalho = null,
+    string? Sensibilidade = null,
+    string? Giro = null);
+
 /// Configuração persistida do app (Task 3, Plano 3a) — JSON em `%AppData%\mPDF\config.json`, mesmo
 /// exemplar de `RecentFilesStore` (mPdf.App.Services): diretório injetável no construtor (testes usam
 /// um `TemporaryDirectory` próprio, nunca tocam no config real da máquina), `DefaultDirectory` estático
@@ -150,6 +187,29 @@ public sealed class AppConfig
         set => Save(Load() with { PosicaoMenuAnotacao = value });
     }
 
+    /// Últimas opções do diálogo Digitalizar (Tarefa 4 — o modo MANUAL, com janela). O modo rápido (Tarefa 6) terá
+    /// o seu próprio campo: os dois não se misturam. Sem nada gravado = `new OpcoesDigitalizacaoManual()` (OCR ligado).
+    public OpcoesDigitalizacaoManual DigitalizacaoManual
+    {
+        get => Load().DigitalizacaoManual ?? new OpcoesDigitalizacaoManual();
+        set => Save(Load() with { DigitalizacaoManual = value });
+    }
+
+    /// Opções da Digitalização rápida (Tarefa 6). Sem nada gravado = `new OpcoesDigitalizacaoRapida()`.
+    public OpcoesDigitalizacaoRapida DigitalizacaoRapida
+    {
+        get => Load().DigitalizacaoRapida ?? new OpcoesDigitalizacaoRapida();
+        set => Save(Load() with { DigitalizacaoRapida = value });
+    }
+
+    /// Pasta do último "Salvar como" bem-sucedido (Digitalizar, Tarefa 5): o Salvar de uma aba digitalizada (sem
+    /// arquivo de origem) sugere esta pasta; null (nunca salvou / config antigo) = Documentos.
+    public string? UltimaPastaSalvar
+    {
+        get => Load().UltimaPastaSalvar;
+        set => Save(Load() with { UltimaPastaSalvar = value });
+    }
+
     // Task 1 (Plano 5): 2 campos NOVOS com valor default = as constantes de DocumentSession — um
     // config.json ANTIGO (gravado antes desta task, só com CriarBackup/Autor) continua desserializando
     // normalmente: System.Text.Json usa o default do PARÂMETRO do record pra qualquer propriedade
@@ -167,18 +227,74 @@ public sealed class AppConfig
         ThemeMode ThemeMode = ThemeMode.Escuro,
         // Plano 17 (Task 3): default `PosicaoMenuAnotacao.Flutuante` (= 0) cobre qualquer config.json
         // gravado antes desta task — o menu de anotação continua flutuante por padrão, sem migração.
-        PosicaoMenuAnotacao PosicaoMenuAnotacao = PosicaoMenuAnotacao.Flutuante);
+        PosicaoMenuAnotacao PosicaoMenuAnotacao = PosicaoMenuAnotacao.Flutuante,
+        // Digitalizar (Tarefa 4): null (config antigo) = padrões do diálogo.
+        OpcoesDigitalizacaoManual? DigitalizacaoManual = null,
+        // Digitalizar (Tarefa 5): null (config antigo / nunca salvou) = Documentos.
+        string? UltimaPastaSalvar = null,
+        // Digitalizar (Tarefa 6): null (config antigo) = padrões da Digitalização rápida.
+        OpcoesDigitalizacaoRapida? DigitalizacaoRapida = null);
+
+    // Revisão final (Minor 13): leitores concorrentes (atalho global, fechar-para-a-bandeja) e gravações das
+    // Configurações. A gravação é atômica (arquivo temporário + troca), a leitura abre compartilhando a troca, e uma
+    // leitura que ainda assim falhe por E/S (arquivo travado por outro processo, antivírus) devolve o último valor bom
+    // lido deste arquivo — nunca o padrão (IniciarComWindows=false fecharia o mPDF em vez de escondê-lo) nem uma
+    // exceção no WndProc do atalho.
+    private static readonly object TravaDeGravacao = new();
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, ConfigData> UltimoBom =
+        new(StringComparer.OrdinalIgnoreCase);
+    private const int TentativasDeEs = 5;
+    // A troca falha (acesso negado) enquanto qualquer leitor tem o destino aberto, mesmo com FileShare.Delete; com
+    // leitores frequentes 5 tentativas não bastam (falha vista no gate do instalador) — até ~2 s antes de desistir.
+    private const int TentativasDeTroca = 25;
 
     private ConfigData Load()
     {
-        try
+        for (int tentativa = 1; ; tentativa++)
         {
-            return File.Exists(_file)
-                ? JsonSerializer.Deserialize<ConfigData>(File.ReadAllText(_file)) ?? new ConfigData()
-                : new ConfigData();
+            try
+            {
+                if (!File.Exists(_file)) return new ConfigData();
+                string json;
+                using (var fs = new FileStream(_file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var r = new StreamReader(fs))
+                    json = r.ReadToEnd();
+                var data = JsonSerializer.Deserialize<ConfigData>(json) ?? new ConfigData();
+                UltimoBom[_file] = data;
+                return data;
+            }
+            catch (JsonException) { return new ConfigData(); } // arquivo corrompido = default seguro, nunca crash
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (tentativa < TentativasDeEs) { Thread.Sleep(15 * tentativa); continue; }
+                return UltimoBom.TryGetValue(_file, out var bom) ? bom : new ConfigData();
+            }
         }
-        catch (JsonException) { return new ConfigData(); } // arquivo corrompido = default seguro, nunca crash
     }
 
-    private void Save(ConfigData data) => File.WriteAllText(_file, JsonSerializer.Serialize(data));
+    private void Save(ConfigData data)
+    {
+        var json = JsonSerializer.Serialize(data);
+        lock (TravaDeGravacao)
+        {
+            var tmp = _file + ".tmp-" + Guid.NewGuid().ToString("N");
+            try
+            {
+                File.WriteAllText(tmp, json);
+                for (int tentativa = 1; ; tentativa++)
+                {
+                    try { File.Move(tmp, _file, overwrite: true); break; }
+                    catch (Exception ex) when ((ex is IOException or UnauthorizedAccessException) && tentativa < TentativasDeTroca)
+                    {
+                        Thread.Sleep(Math.Min(15 * tentativa, 100)); // um leitor de outro processo sem FileShare.Delete
+                    }
+                }
+                UltimoBom[_file] = data;
+            }
+            finally
+            {
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+        }
+    }
 }

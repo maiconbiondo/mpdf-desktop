@@ -80,6 +80,8 @@ public sealed partial class OrganizerViewModel : ObservableObject, IDisposable
     /// passa a faixa informativa dele (`DocumentViewModel.AvisoDeConversao`); sem documento, cai no `notifyInfo`.
     private readonly Action<string> _avisoNaoBloqueante;
     private readonly Func<IDisposable?>? _indicarConversao;
+    // Digitalizar (Tarefa 5): "Inserir páginas -> Digitalizar…" — mesma disciplina de injeção via UiPrompts.
+    private readonly IDigitalizarDialogService _digitalizarDialog;
 
     public OrganizerViewModel(
         DocumentSession session,
@@ -89,7 +91,8 @@ public sealed partial class OrganizerViewModel : ObservableObject, IDisposable
         IFileDialogService? dialogs = null,
         Action<string>? notifyInfo = null,
         Action<string>? avisoNaoBloqueante = null,
-        Func<IDisposable?>? indicarConversao = null)
+        Func<IDisposable?>? indicarConversao = null,
+        IDigitalizarDialogService? digitalizarDialog = null)
     {
         _session = session;
         _editor = editor;
@@ -100,6 +103,7 @@ public sealed partial class OrganizerViewModel : ObservableObject, IDisposable
         _notifyInfo = notifyInfo ?? UiPrompts.NotifyInfo;
         _avisoNaoBloqueante = avisoNaoBloqueante ?? _notifyInfo;
         _indicarConversao = indicarConversao;
+        _digitalizarDialog = digitalizarDialog ?? UiPrompts.CreateDigitalizarDialog();
         _renderer = new PdfDocumentRenderer(_session.Snapshot);
         _scheduler = new RenderScheduler((pageIndex, scale) => _renderer.RenderPage(pageIndex, scale));
         BuildPages();
@@ -162,6 +166,7 @@ public sealed partial class OrganizerViewModel : ObservableObject, IDisposable
     {
         NotifySelectionChanged();
         InsertCommand.NotifyCanExecuteChanged();
+        InsertScanCommand.NotifyCanExecuteChanged();
     }
 
     /// Clique/Ctrl+clique (brief) numa miniatura do organizador, chamado pela View (`PageOrganizerView`).
@@ -333,28 +338,60 @@ public sealed partial class OrganizerViewModel : ObservableObject, IDisposable
             }
             catch (Exception ex) { _notifyError(ex.Message); return; }
 
-            // R2 (revisão pós-branch, "C1 wiring gap"): `InsertPages` já tira o widget visual de
-            // assinatura da ORIGEM antes de copiar (ver `PdfEditor.InsertPages`) — igual a Extrair/
-            // Juntar/Dividir, mas esta chamada NUNCA ganhou o aviso pt-BR correspondente. Fix: MESMO
-            // padrão (checa `HasSignatures` na origem ANTES da operação, avisa se `true`) — só que aqui
-            // não há um "arquivo gerado" (Inserir muta o documento ALVO já aberto), então a notificação
-            // só dispara QUANDO há algo a avisar (Inserir normalmente é silencioso no sucesso — nenhuma
-            // mudança de UX pro caso comum).
-            bool sourceWasSigned;
-            try { sourceWasSigned = await Task.Run(() => _editor.HasSignatures(source)); }
-            catch (PdfEditingException ex) { _notifyError(ex.Message); return; }
-
-            int atIndex = SelectedIndexes.Count > 0 ? SelectedIndexes.Max() + 1 : Pages.Count;
-            byte[] pdfAntes = _session.Snapshot;
-            byte[]? pdfDepois = await TryRunEditAsync(() => _editor.InsertPages(pdfAntes, source, atIndex));
-            if (pdfDepois is null) return;
-            if (!TryApplyEdit(pdfDepois)) return; // falha já notificada dentro — nenhum aviso extra sobre um insert que NÃO aconteceu
-
-            if (sourceWasSigned)
-                _notifyInfo("Atenção: o documento inserido estava assinado. As páginas inseridas NÃO estão assinadas.");
-            if (avisoDaConversao is not null) _avisoNaoBloqueante(avisoDaConversao);
+            await InserirFonteAsync(source, avisoDaConversao);
         }
         finally { _session.EndEdit(); }
+    }
+
+    /// Digitalizar (Tarefa 5): "Inserir páginas -> Digitalizar…" — as folhas digitalizadas entram na MESMA posição e
+    /// pelo MESMO caminho do Inserir de arquivo (`InserirFonteAsync`: logo após a última página selecionada, ou no fim;
+    /// `InsertPages` + `ApplyEdit`, entra no desfazer). O diálogo é modal e SÍNCRONO, como o `PickPdfToOpen` do
+    /// Inserir: o pino da sessão só é armado depois dele (ninguém fica bloqueado enquanto o usuário digitaliza).
+    [RelayCommand(CanExecute = nameof(CanInsert))]
+    private async Task InsertScan()
+    {
+        if (_digitalizarDialog.Digitalizar(null) is not { } resultado) return; // cancelado: nada muda
+        // Revisão final (Minor 12): outra edição pode ter armado o pino enquanto o diálogo estava aberto (o comando foi
+        // liberado antes). As folhas já foram digitalizadas: espera a edição terminar em vez de descartá-las em silêncio.
+        var prazo = System.Diagnostics.Stopwatch.StartNew();
+        while (!_session.TryBeginEdit())
+        {
+            if (prazo.Elapsed >= EsperaDoPinoParaDigitalizacao) { _notifyInfo(MensagemDigitalizacaoNaoInserida); return; }
+            await Task.Delay(100);
+        }
+        try { await InserirFonteAsync(resultado.Pdf, avisoDaConversao: null); }
+        finally { _session.EndEdit(); }
+    }
+
+    internal const string MensagemDigitalizacaoNaoInserida =
+        "A digitalização não foi inserida: outra operação no arquivo ainda está em andamento. Aguarde e digitalize de novo.";
+
+    /// Quanto o Inserir digitalização espera outra edição terminar (os testes encurtam).
+    internal TimeSpan EsperaDoPinoParaDigitalizacao { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// Núcleo comum de Inserir (arquivo) e Inserir digitalização: com o pino JÁ armado pelo chamador.
+    private async Task InserirFonteAsync(byte[] source, string? avisoDaConversao)
+    {
+        // R2 (revisão pós-branch, "C1 wiring gap"): `InsertPages` já tira o widget visual de
+        // assinatura da ORIGEM antes de copiar (ver `PdfEditor.InsertPages`) — igual a Extrair/
+        // Juntar/Dividir, mas esta chamada NUNCA ganhou o aviso pt-BR correspondente. Fix: MESMO
+        // padrão (checa `HasSignatures` na origem ANTES da operação, avisa se `true`) — só que aqui
+        // não há um "arquivo gerado" (Inserir muta o documento ALVO já aberto), então a notificação
+        // só dispara QUANDO há algo a avisar (Inserir normalmente é silencioso no sucesso — nenhuma
+        // mudança de UX pro caso comum).
+        bool sourceWasSigned;
+        try { sourceWasSigned = await Task.Run(() => _editor.HasSignatures(source)); }
+        catch (PdfEditingException ex) { _notifyError(ex.Message); return; }
+
+        int atIndex = SelectedIndexes.Count > 0 ? SelectedIndexes.Max() + 1 : Pages.Count;
+        byte[] pdfAntes = _session.Snapshot;
+        byte[]? pdfDepois = await TryRunEditAsync(() => _editor.InsertPages(pdfAntes, source, atIndex));
+        if (pdfDepois is null) return;
+        if (!TryApplyEdit(pdfDepois)) return; // falha já notificada dentro — nenhum aviso extra sobre um insert que NÃO aconteceu
+
+        if (sourceWasSigned)
+            _notifyInfo("Atenção: o documento inserido estava assinado. As páginas inseridas NÃO estão assinadas.");
+        if (avisoDaConversao is not null) _avisoNaoBloqueante(avisoDaConversao);
     }
 
     /// Exatamente 1 página selecionada (mover múltiplas de uma vez não tem uma semântica óbvia de

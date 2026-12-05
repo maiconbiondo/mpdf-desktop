@@ -205,6 +205,7 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
     /// Fábrica do rasterizador de OCR (T2) por bytes de PDF — default cria um `OcrPageRasterizer` real
     /// (renderer próprio, seam separado do viewer); testes injetam um fake determinístico.
     private readonly Func<byte[], IOcrPageRasterizer> _rasterizerFactory;
+    private readonly ServicoDeOcr _servicoOcr;
     private readonly IOcrProgressService _ocrProgress;
     /// Idiomas do Tesseract (default do produto — por+eng). Constante: v1 não expõe escolha de idioma.
     private const string OcrLanguages = TesseractOcrEngine.DefaultLanguages;
@@ -521,6 +522,7 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
         // Task 5 (plano 2026-10-17): ganhou um caminho de verdade (Salvar como) -> deixa de ser "a conversão de
         // foto.jpg": nome exibido e sugestão de salvar voltam a vir do arquivo PDF.
         if (!value) ArquivoDeOrigem = null;
+        if (!value) { NomeSemArquivo = null; PastaSugeridaParaSalvar = null; } // Digitalizar T5: idem
         OnPropertyChanged(nameof(Title));
     }
 
@@ -535,6 +537,21 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(CaminhoSugeridoParaSalvar))]
     private string? arquivoDeOrigem;
 
+    /// Digitalizar (Tarefa 5): aba nascida SEM arquivo de origem (uma digitalização) — nome mostrado na aba/janela/
+    /// pergunta de fechar ("Digitalização 2026-12-04 14h32") e base do nome sugerido no Salvar (+ ".pdf", na
+    /// `PastaSugeridaParaSalvar`). Setado de FORA, por quem criou a aba (`MainViewModel`); null depois do 1º Salvar
+    /// como (ver `OnNeedsSaveAsChanged`) e em todo documento comum.
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(NomeExibido))]
+    [NotifyPropertyChangedFor(nameof(Title))]
+    [NotifyPropertyChangedFor(nameof(CaminhoSugeridoParaSalvar))]
+    private string? nomeSemArquivo;
+
+    /// Digitalizar (Tarefa 5): pasta sugerida no Salvar de uma aba `NomeSemArquivo` (última pasta salva, ou Documentos).
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CaminhoSugeridoParaSalvar))]
+    private string? pastaSugeridaParaSalvar;
+
     /// Revisão final M9: pasta `%TEMP%\mPDF\open-<guid>` do PDF temporário desta aba convertida (setada por quem
     /// converteu, como `ArquivoDeOrigem`). Apagada no `Dispose` (depois da sessão) e pelo `MainViewModel` logo após um
     /// Salvar como bem-sucedido (que zera esta propriedade). Null num PDF comum.
@@ -546,12 +563,14 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
 
     /// Nome mostrado na aba, na barra de título e na pergunta de fechar: o nome do ORIGINAL numa aba convertida
     /// ("foto.jpg"), senão o nome do PDF.
-    public string NomeExibido => ArquivoDeOrigem is { } origem ? Path.GetFileName(origem) : Session.FileName;
+    public string NomeExibido => ArquivoDeOrigem is { } origem ? Path.GetFileName(origem) : NomeSemArquivo ?? Session.FileName;
 
     /// Sugestão do diálogo "Salvar como": aba convertida -> MESMA pasta e MESMO nome do original com extensão .pdf
     /// (foto.jpg -> foto.pdf); PDF comum -> o próprio caminho.
     public string CaminhoSugeridoParaSalvar =>
-        ArquivoDeOrigem is { } origem ? Path.ChangeExtension(origem, ".pdf") : Session.FilePath;
+        ArquivoDeOrigem is { } origem ? Path.ChangeExtension(origem, ".pdf")
+        : NomeSemArquivo is { } nome ? Path.Combine(PastaSugeridaParaSalvar ?? Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), nome + ".pdf")
+        : Session.FilePath;
 
     /// Aviso NÃO bloqueante da conversão (faixa informativa acima do documento) — hoje: imagens/objetos do RTF que
     /// ficaram de fora do PDF. Null = sem faixa. `FecharAvisoDeConversaoCommand` dispensa.
@@ -891,6 +910,10 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
         // `_ocrProgress` roteia pela seam UiPrompts (hang-guard), mesmo padrão dos diálogos acima.
         _ocrEngine = ocrEngine;
         _rasterizerFactory = rasterizerFactory ?? (pdf => new OcrPageRasterizer(pdf));
+        // Digitalizar (Tarefa 3): o núcleo do OCR (alvos -> render -> reconhecer -> camada) vive no `ServicoDeOcr`,
+        // sem VM (o modo rápido da Digitalização usa o mesmo serviço antes de existir aba). O motor continua sendo o
+        // DESTE VM (emprestado via `GetOcrEngine`: criado sob demanda, liberado no Dispose do VM).
+        _servicoOcr = new ServicoDeOcr(_editor, GetOcrEngine, _rasterizerFactory);
         _ocrProgress = ocrProgress ?? UiPrompts.CreateOcrProgress();
         // Task 3 (Plano 16): mesmo padrão dos diálogos acima (seam UiPrompts). `_documentHasText` default
         // abre um renderer próprio e reusa `PdfTextSearch.DocumentHasText` (leitura pura, sem UI).
@@ -3284,7 +3307,7 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
 
             // Fase 1: páginas-alvo (as SEM texto) — leitura fora da UI thread, SEM abrir a faixa ainda.
             int[] alvos;
-            try { alvos = await Task.Run(() => DetermineOcrTargetPages(pdfAntes)); }
+            try { alvos = await Task.Run(() => _servicoOcr.PaginasSemTexto(pdfAntes)); }
             catch (Exception ex)
             {
                 _notifyError($"Não foi possível analisar o documento para OCR: {ex.Message}");
@@ -3298,18 +3321,18 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
             }
 
             // Fase 2: render + OCR por página, com progresso e cancelamento.
-            OcrRunResult resultado;
+            ResultadoDoReconhecimento resultado;
             CancellationToken token;
             using (var progresso = _ocrProgress.Start())
             {
                 token = progresso.Token;
                 var progress = progresso.Progress;
-                resultado = await Task.Run(() => RunOcr(pdfAntes, alvos, progress, token));
+                resultado = await Task.Run(() => _servicoOcr.Reconhecer(pdfAntes, alvos, progress, token));
             }
 
             if (token.IsCancellationRequested) return; // cancelado — nada gravado sem salvar
 
-            if (resultado.Layers.Count == 0)
+            if (resultado.Camadas.Count == 0)
             {
                 _notifyError(
                     $"O OCR não conseguiu reconhecer texto em nenhuma das {alvos.Length} página(s) analisada(s).");
@@ -3317,7 +3340,7 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
             }
 
             byte[] pdfDepois;
-            try { pdfDepois = await Task.Run(() => _editor.ApplyOcrTextLayer(pdfAntes, resultado.Layers)); }
+            try { pdfDepois = await Task.Run(() => _servicoOcr.AplicarCamadas(pdfAntes, resultado.Camadas)); }
             catch (PdfSignedDocumentException)
             {
                 _notifyError("Este documento está assinado — a edição foi bloqueada para preservar a assinatura. Use \"Editar uma cópia\".");
@@ -3327,7 +3350,7 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
 
             if (TryApplyEdit(pdfDepois))
             {
-                string msg = $"Texto reconhecido em {resultado.Layers.Count} página(s).";
+                string msg = $"Texto reconhecido em {resultado.Camadas.Count} página(s).";
                 if (resultado.Falhas > 0)
                     msg += $" {resultado.Falhas} página(s) não puderam ser reconhecidas.";
                 _notifyInfo(msg);
@@ -3336,51 +3359,9 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
         finally { Session.EndEdit(); }
     }
 
-    /// Resultado do laço de OCR: os layers reconhecidos (px topo-esquerda, na resolução do bitmap) e a
-    /// contagem de páginas que FALHARAM (não abortam as demais — informadas ao fim).
-    private readonly record struct OcrRunResult(List<OcrTextLayer> Layers, int Falhas);
-
-    /// Páginas-alvo = as SEM texto extraível (`PaginaTemTexto` falso, T2). Fora da UI thread. Abre e
-    /// descarta um rasterizador PRÓPRIO (renderer separado do viewer — seam da T2).
-    private int[] DetermineOcrTargetPages(byte[] pdf)
-    {
-        using var raster = _rasterizerFactory(pdf);
-        var alvos = new List<int>();
-        for (int i = 0; i < raster.PageCount; i++)
-            if (!raster.PaginaTemTexto(i)) alvos.Add(i);
-        return alvos.ToArray();
-    }
-
-    /// Laço de reconhecimento (fora da UI thread): 1 página por vez, liberando o bitmap antes da próxima.
-    /// Reporta "página N de M" ANTES de processar cada página; checa cancelamento no topo (cancelar
-    /// interrompe limpo, os layers parciais são DESCARTADOS pelo chamador via `token.IsCancellationRequested`).
-    /// Falha numa página incrementa `Falhas` e SEGUE — nunca aborta o documento inteiro.
-    private OcrRunResult RunOcr(byte[] pdf, int[] alvos, IProgress<OcrProgress> progress, CancellationToken token)
-    {
-        var engine = GetOcrEngine();
-        var layers = new List<OcrTextLayer>();
-        int falhas = 0;
-        using var raster = _rasterizerFactory(pdf);
-        for (int i = 0; i < alvos.Length; i++)
-        {
-            if (token.IsCancellationRequested) break;
-            progress.Report(new OcrProgress(i + 1, alvos.Length));
-            int pageIndex = alvos[i];
-            try
-            {
-                var rendered = raster.RasterizeForOcr(pageIndex);
-                var res = engine.Recognize(rendered.Bgra, rendered.WidthPx, rendered.HeightPx, OcrLanguages);
-                var boxes = new List<OcrTextBox>();
-                foreach (var w in res.Words)
-                    if (!string.IsNullOrWhiteSpace(w.Text))
-                        boxes.Add(new OcrTextBox(w.Text, w.LeftPx, w.TopPx, w.WidthPx, w.HeightPx));
-                if (boxes.Count > 0)
-                    layers.Add(new OcrTextLayer(pageIndex, rendered.WidthPx, rendered.HeightPx, boxes));
-            }
-            catch (Exception) { falhas++; } // uma página que falha não aborta as outras (brief)
-        }
-        return new OcrRunResult(layers, falhas);
-    }
+    // Digitalizar (Tarefa 3): `DetermineOcrTargetPages`/`RunOcr` (alvos e laço de reconhecimento) foram para
+    // `ServicoDeOcr.PaginasSemTexto`/`Reconhecer` — mesmo comportamento (1 página por vez, "N de M" antes de cada uma,
+    // cancelamento no topo sem lançar, falha numa página conta e segue).
 
     /// Resolve o motor de OCR: o INJETADO (se houver) ou um `TesseractOcrEngine` criado sob demanda no 1º
     /// uso (marcado `_ownsOcrEngine` pra descarte em `Dispose`). Chamado dentro do `Task.Run` do OCR
@@ -3405,12 +3386,12 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
     //
     // Fluxo: pergunta nível+pesquisável (diálogo, Task 7) -> rasteriza cada página (T2, mesmo rasterizer
     // de OCR) -> BGRA->JPEG (T5) -> se `manterPesquisavel` e a página NÃO tem texto, roda OCR (T1) e
-    // monta as caixas invisíveis (mesmo mapeamento de `RunOcr` acima) -> `_editor.CriarPdfADeImagens`
+    // monta as caixas invisíveis (mesmo mapeamento de `ServicoDeOcr.Reconhecer`) -> `_editor.CriarPdfADeImagens`
     // (T2-4) -> Salvar como... -> grava. Progresso/cancelamento: mesma seam `_ocrProgress` do OCR.
     //
     // FALHA DE RENDER (uma página) ABORTA a conversão inteira (propaga) — um PDF/A com página faltando
     // seria inválido. FALHA DE OCR numa página NÃO aborta — a página entra só como imagem (mesmo
-    // espírito de `RunOcr`, que conta falhas e segue, só que aqui nem conta: é best-effort silencioso).
+    // espírito de `ServicoDeOcr.Reconhecer`, que conta falhas e segue, só que aqui nem conta: é best-effort silencioso).
     [RelayCommand]
     private async Task SalvarComoPdfA()
     {
@@ -3455,7 +3436,7 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
 
     /// Rasteriza cada página do documento (T2) para compor o PDF/A: BGRA->JPEG (T5) + tamanho real em pt
     /// (`GetPageSize`, Task 6) + opcionalmente OCR (T1) nas páginas SEM texto extraível. Fora da UI
-    /// thread (`Task.Run` do chamador) — mesmo padrão de `RunOcr`/`DetermineOcrTargetPages` acima.
+    /// thread (`Task.Run` do chamador) — mesmo padrão de `ServicoDeOcr.Reconhecer`/`PaginasSemTexto`.
     private List<PdfAPaginaImagem> RasterizarParaPdfA(
         byte[] pdf, bool manterPesquisavel, IProgress<OcrProgress> progress, CancellationToken token)
     {
@@ -3475,7 +3456,7 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
             if (engine is not null && !raster.PaginaTemTexto(i))
             {
                 // OCR de UMA página que falha NÃO aborta a conversão — a página entra só como imagem
-                // (mesmo espírito de RunOcr, que conta falhas e segue; aqui nem conta, é best-effort).
+                // (mesmo espírito de ServicoDeOcr.Reconhecer, que conta falhas e segue; aqui nem conta, é best-effort).
                 try
                 {
                     var res = engine.Recognize(pg.Bgra, pg.WidthPx, pg.HeightPx, OcrLanguages);

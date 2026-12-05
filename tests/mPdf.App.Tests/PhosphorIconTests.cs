@@ -41,9 +41,11 @@ public class PhosphorIconTests
 
     [Fact] // Plano 23: +2 (sun/moon) para o toggle de tema da barra superior.
     // +1 (scan) para o botão de OCR — distinto do "text-t" da caixa de texto (feedback do usuário).
-    public void MapaTem58Icones()
+    // Digitalizar (Tarefa 4): +6 (camera, warning, crop, arrow-left, arrow-right, arrows-clockwise).
+    // Digitalizar (revisão M9): +1 (camera-rotate) para o Refazer captura.
+    public void MapaTem65Icones()
     {
-        Assert.Equal(58, Ph.Glifos.Count);
+        Assert.Equal(65, Ph.Glifos.Count);
     }
 
     [Fact]

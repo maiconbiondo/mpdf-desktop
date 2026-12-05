@@ -126,6 +126,17 @@ if (-not $pdfiumMatch) {
     throw "pdfium.dll (nativo, via Docnet.Core) nao encontrado em $PublishDir apos o publish. A renderizacao de PDF nao vai funcionar - abortando."
 }
 Write-Host "  OK: mPdf.App.exe e pdfium.dll ($($pdfiumMatch.FullName)) presentes." -ForegroundColor Green
+# Digitalizar (Tarefa 3): nativo do OpenCV (tratamento da foto da camera) tem de estar no publish; o ffmpeg do
+# OpenCV (LGPL, ~30 MB, so serve a captura de video pelo OpenCV) NAO pode estar. Desde a Tarefa 4 o App usa
+# OpenCvSharp4.runtime.win.slim, que nao traz o ffmpeg; a guarda fica para o caso de o pacote completo voltar.
+if (-not (Test-Path (Join-Path $PublishDir 'OpenCvSharpExtern.dll'))) {
+    throw "OpenCvSharpExtern.dll (nativo do OpenCvSharp) nao encontrado em $PublishDir apos o publish. A Digitalizacao nao vai funcionar - abortando."
+}
+$ffmpeg = Get-ChildItem -Path $PublishDir -Filter 'opencv_videoio_ffmpeg*.dll' -Recurse -ErrorAction SilentlyContinue
+if ($ffmpeg) {
+    throw "opencv_videoio_ffmpeg encontrado no publish ($($ffmpeg[0].FullName)) - o csproj deve usar OpenCvSharp4.runtime.win.slim (o pacote completo traz o ffmpeg). Abortando."
+}
+Write-Host "  OK: OpenCvSharpExtern.dll presente e sem o ffmpeg do OpenCV." -ForegroundColor Green
 
 # ---------------------------------------------------------------------------
 # Plano 24: Preview Handler do Explorer (2a abordagem). NATIVE AOT: o handler e uma DLL NATIVA

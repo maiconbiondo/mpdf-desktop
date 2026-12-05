@@ -1204,6 +1204,40 @@ public class DocumentSessionTests
         Assert.Null(ex);
     }
 
+    // ---- Digitalizar (Tarefa 3): a varredura da inicialização também apaga `scan-*` (pasta temporária do scanner
+    // deixada por um processo morto no meio da digitalização) — junto com `open-*`, mesma idade mínima.
+
+    [Fact]
+    public void SweepOrphanConvertedImageDirectories_ApagaOpenEScanVelhas_PreservaNovasEOutrosPrefixos()
+    {
+        var root = TempConfigDir();
+        Directory.CreateDirectory(root);
+        string Criar(string nome, double horas)
+        {
+            var d = Path.Combine(root, nome);
+            Directory.CreateDirectory(d);
+            File.WriteAllText(Path.Combine(d, "pagina.png"), "x");
+            Directory.SetLastWriteTimeUtc(d, DateTime.UtcNow.AddHours(-horas));
+            return d;
+        }
+        var openVelha = Criar("open-velha", 48);
+        var scanVelha = Criar("scan-velha", 48);
+        var scanNova = Criar("scan-nova", 1);
+        var undoVelha = Criar("undo-velha", 48);
+        var outraVelha = Criar("scanner-config", 48); // não é "scan-*"
+        try
+        {
+            DocumentSession.SweepOrphanConvertedImageDirectories(root, TimeSpan.FromHours(24));
+
+            Assert.False(Directory.Exists(openVelha));
+            Assert.False(Directory.Exists(scanVelha));
+            Assert.True(Directory.Exists(scanNova));
+            Assert.True(Directory.Exists(undoVelha));
+            Assert.True(Directory.Exists(outraVelha));
+        }
+        finally { TryDeleteDir(root); }
+    }
+
     // ---- Task 3 (Plano 4): CommitSigned -------------------------------------------------------------
 
     [Fact] // BELT (mesmo espírito de EndEdit): chamado FORA do funil (TryBeginEdit nunca armado) lança

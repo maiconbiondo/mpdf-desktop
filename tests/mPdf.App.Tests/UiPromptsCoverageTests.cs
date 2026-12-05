@@ -71,6 +71,9 @@ public class UiPromptsCoverageTests
         // MESMO `_notifyInfo` acima (que já vem da seam UiPrompts.NotifyInfo) — nenhum default novo.
         [("OrganizerViewModel", "avisoNaoBloqueante")] = "UiPrompts.NotifyInfo (via notifyInfo)",
         [("MainViewModel", "annotationDialog")] = "UiPrompts.CreateAnnotationDialog",
+        // Digitalizar (Tarefa 5): diálogo de digitalização (aba nova / Inserir páginas -> Digitalizar…).
+        [("MainViewModel", "digitalizarDialog")] = "UiPrompts.CreateDigitalizarDialog",
+        [("OrganizerViewModel", "digitalizarDialog")] = "UiPrompts.CreateDigitalizarDialog",
         [("MainViewModel", "notifyInfo")] = "UiPrompts.NotifyInfo",
         [("MainViewModel", "mergeDialog")] = "UiPrompts.CreateMergeDialog",
         [("MainViewModel", "splitDialog")] = "UiPrompts.CreateSplitDialog",

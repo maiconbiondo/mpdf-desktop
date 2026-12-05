@@ -85,7 +85,9 @@ public class ConfiguracoesViewModelTests : IDisposable
         AppConfig? config = null,
         Action<double>? applySupersampleFactor = null,
         Action<PosicaoMenuAnotacao>? aplicarPosicaoMenuAnotacao = null,
-        Action? abrirDefaultApps = null) => new(
+        Action? abrirDefaultApps = null,
+        Func<Task>? prepararParaAtualizar = null,
+        Action? desfazerPreparo = null) => new(
         confirmCloseAllDocuments ?? NeverConfirmCloseAll,
         startInstaller ?? NeverStartInstaller,
         shutdown ?? NeverShutdown,
@@ -95,7 +97,9 @@ public class ConfiguracoesViewModelTests : IDisposable
         config,
         applySupersampleFactor,
         aplicarPosicaoMenuAnotacao,
-        abrirDefaultApps ?? (() => { })); // default de teste: nunca abre Configurações do Windows de verdade
+        abrirDefaultApps ?? (() => { }), // default de teste: nunca abre Configurações do Windows de verdade
+        prepararParaAtualizar: prepararParaAtualizar,
+        desfazerPreparo: desfazerPreparo);
 
     // Task 2 (Plano 13): diretório de config TEMPORÁRIO -- mesmo padrão de AppConfigTests, nunca toca
     // %AppData%\mPDF real durante a suíte. Devolve o DIRETÓRIO junto (não só a instância) pra testes que
@@ -301,6 +305,69 @@ public class ConfiguracoesViewModelTests : IDisposable
             await vm.ProsseguirComInstalacaoAsync(arquivo);
 
             Assert.Equal(new[] { $"start:{arquivo.CaminhoArquivo}", "shutdown" }, chamadas);
+        }
+        finally { TryDelete(arquivo.CaminhoArquivo); }
+    }
+
+    // Revisão final I1: o lote é salvo e o farol do instalador é solto ANTES de lançar o instalador (não no OnExit).
+    [Fact]
+    public async Task ProsseguirComInstalacao_PreparaASaidaAntesDeLancarOInstalador()
+    {
+        var arquivo = RealVerifiedFile();
+        var chamadas = new List<string>();
+        try
+        {
+            var vm = BuildVm(
+                confirmInstall: new FakeConfirmInstallUpdateService(result: true),
+                confirmCloseAllDocuments: () => { chamadas.Add("documentos"); return true; },
+                startInstaller: _ => chamadas.Add("start"),
+                shutdown: () => chamadas.Add("shutdown"),
+                prepararParaAtualizar: async () => { await Task.Yield(); chamadas.Add("preparar"); },
+                desfazerPreparo: () => chamadas.Add("desfazer"));
+
+            await vm.ProsseguirComInstalacaoAsync(arquivo);
+
+            Assert.Equal(new[] { "documentos", "preparar", "start", "shutdown" }, chamadas);
+        }
+        finally { TryDelete(arquivo.CaminhoArquivo); }
+    }
+
+    [Fact]
+    public async Task ProsseguirComInstalacao_InstaladorNaoAbre_DesfazOPreparo()
+    {
+        var arquivo = RealVerifiedFile();
+        var chamadas = new List<string>();
+        try
+        {
+            var vm = BuildVm(
+                confirmInstall: new FakeConfirmInstallUpdateService(result: true),
+                confirmCloseAllDocuments: () => true,
+                startInstaller: _ => throw new System.ComponentModel.Win32Exception(1223), // UAC recusado
+                shutdown: NeverShutdown,
+                prepararParaAtualizar: () => { chamadas.Add("preparar"); return Task.CompletedTask; },
+                desfazerPreparo: () => chamadas.Add("desfazer"));
+
+            await vm.ProsseguirComInstalacaoAsync(arquivo);
+
+            Assert.Equal(new[] { "preparar", "desfazer" }, chamadas);
+            Assert.Equal(ConfiguracoesEstado.Erro, vm.Estado);
+        }
+        finally { TryDelete(arquivo.CaminhoArquivo); }
+    }
+
+    [Fact]
+    public async Task ProsseguirComInstalacao_DocumentosRecusados_NaoPrepara()
+    {
+        var arquivo = RealVerifiedFile();
+        bool preparou = false;
+        try
+        {
+            var vm = BuildVm(
+                confirmInstall: new FakeConfirmInstallUpdateService(result: true),
+                confirmCloseAllDocuments: () => false,
+                prepararParaAtualizar: () => { preparou = true; return Task.CompletedTask; });
+            await vm.ProsseguirComInstalacaoAsync(arquivo);
+            Assert.False(preparou);
         }
         finally { TryDelete(arquivo.CaminhoArquivo); }
     }

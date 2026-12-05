@@ -259,7 +259,11 @@ public sealed class SingleInstanceService : ISingleInstanceService
 /// Verbos que uma instância secundária pode encaminhar à primária pelo pipe (além do caminho puro de
 /// "abrir"). Hoje só `Assinar` (v2.13.0); um verbo futuro (ex.: `/pdfa`) entra aqui, no dicionário de
 /// <see cref="ProtocoloInstanciaUnica"/> e no switch de `MainViewModel.ExecutarComandoAsync`.
-public enum VerboInstancia { Assinar }
+/// Digitalizar (Tarefa 6): `Bandeja` (o `--bandeja` do Run do HKCU chegando com o app já aberto: garante o ícone) e
+/// `Digitalizar` (`--digitalizar`: uma Digitalização rápida) são verbos SEM caminho — linha `?bandeja|` / `?digitalizar|`.
+/// `Mostrar` (`?mostrar|`): o mPDF foi aberto de novo sem argumento com a primária ESCONDIDA no ícone — mostra a janela.
+/// Uma primária antiga recebe e ignora (verbo desconhecido), sem exceção.
+public enum VerboInstancia { Assinar, Bandeja, Digitalizar, Mostrar }
 
 public readonly record struct ComandoInstancia(VerboInstancia Verbo, string Caminho);
 
@@ -274,10 +278,21 @@ public static class ProtocoloInstanciaUnica
     private static readonly Dictionary<string, VerboInstancia> Verbos = new(StringComparer.OrdinalIgnoreCase)
     {
         ["assinar"] = VerboInstancia.Assinar,
+        ["bandeja"] = VerboInstancia.Bandeja,
+        ["digitalizar"] = VerboInstancia.Digitalizar,
+        ["mostrar"] = VerboInstancia.Mostrar,
     };
+
+    /// Verbos que não levam caminho (a linha termina no separador).
+    public static bool SemCaminho(VerboInstancia verbo) => verbo is VerboInstancia.Bandeja or VerboInstancia.Digitalizar or VerboInstancia.Mostrar;
 
     public static string MontarLinha(VerboInstancia verbo, string caminhoAbsoluto) =>
         $"{PrefixoComando}{Nome(verbo)}{Separador}{caminhoAbsoluto}";
+
+    /// Linha de um verbo sem caminho (`?bandeja|`).
+    public static string MontarLinha(VerboInstancia verbo) =>
+        SemCaminho(verbo) ? $"{PrefixoComando}{Nome(verbo)}{Separador}"
+            : throw new ArgumentException("Este verbo exige um caminho.", nameof(verbo));
 
     public static bool EhComando(string linha) => linha.Length > 0 && linha[0] == PrefixoComando;
 
@@ -292,6 +307,12 @@ public static class ProtocoloInstanciaUnica
         var verbo = linha[1..sep];
         var caminho = linha[(sep + 1)..];
         if (!Verbos.TryGetValue(verbo, out var v)) return false;
+        if (SemCaminho(v))
+        {
+            if (caminho.Length != 0) return false;
+            comando = new ComandoInstancia(v, "");
+            return true;
+        }
         if (string.IsNullOrWhiteSpace(caminho) || !Path.IsPathRooted(caminho)) return false;
         comando = new ComandoInstancia(v, caminho);
         return true;
@@ -300,6 +321,9 @@ public static class ProtocoloInstanciaUnica
     private static string Nome(VerboInstancia verbo) => verbo switch
     {
         VerboInstancia.Assinar => "assinar",
+        VerboInstancia.Bandeja => "bandeja",
+        VerboInstancia.Digitalizar => "digitalizar",
+        VerboInstancia.Mostrar => "mostrar",
         _ => throw new ArgumentOutOfRangeException(nameof(verbo)),
     };
 }

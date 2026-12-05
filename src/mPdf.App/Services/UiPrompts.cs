@@ -153,6 +153,11 @@ public static class UiPrompts
     /// por construção, sem hang possível, e ficava de fora dos dois).</summary>
     public static Func<IPdfADialogService> CreatePdfADialog { get; set; } = () => new PdfADialogService();
 
+    /// <summary>Diálogo "Digitalizar" (Tarefa 5 — <see cref="DigitalizarDialogService"/>) — default do parâmetro
+    /// `digitalizarDialog` de `MainViewModel` e de `OrganizerViewModel`. Mesma classe de risco dos demais diálogos
+    /// (abre uma `Window` real — e a câmera).</summary>
+    public static Func<IDigitalizarDialogService> CreateDigitalizarDialog { get; set; } = () => new DigitalizarDialogService();
+
     // ---- Implementações de PRODUÇÃO (texto/ícone preservados byte-a-byte dos VMs originais) ---------
 
     private static void ProductionNotifyInfo(string message) =>

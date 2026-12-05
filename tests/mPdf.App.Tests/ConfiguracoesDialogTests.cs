@@ -110,6 +110,50 @@ public class ConfiguracoesDialogTests
         });
     }
 
+    // Revisão final (Minor 11): as duas abas têm a MESMA altura (sem pulo), que encolhe numa tela pequena — a
+    // janela inteira (com o "Fechar") cabe em 1366×768 a 125 % (~574 px úteis) e as abas rolam.
+    [Fact]
+    public void ConfiguracoesDialog_AbasDividemUmaAltura_QueEncolheParaCaberNaTelaPequena()
+    {
+        RunSta(() =>
+        {
+            var vm = BuildVm();
+            var dialog = new ConfiguracoesDialog(vm);
+            try
+            {
+                dialog.Show();
+                var raiz = (FrameworkElement)dialog.Content;
+                double Medir()
+                {
+                    dialog.UpdateLayout();
+                    raiz.Measure(new Size(dialog.Width, double.PositiveInfinity));
+                    return raiz.DesiredSize.Height;
+                }
+
+                double geral = Medir();
+                vm.AbaSelecionada = ConfiguracoesViewModel.AbaDigitalizacao;
+                double digitalizacao = Medir();
+                Assert.Equal(geral, digitalizacao, 0.5);
+
+                const double util = 574;
+                double nova = ConfiguracoesDialog.AlturaDasAbasQueCabe(geral, dialog.AlturaDasAbas, util);
+                Assert.True(nova < ConfiguracoesDialog.AlturaPadraoDasAbas);
+                dialog.AlturaDasAbas = nova;
+                Assert.True(Medir() <= util + 0.5, $"Digitalização: {raiz.DesiredSize.Height} > {util}");
+                vm.AbaSelecionada = ConfiguracoesViewModel.AbaGeral;
+                Assert.True(Medir() <= util + 0.5, $"Geral: {raiz.DesiredSize.Height} > {util}");
+            }
+            finally { dialog.Close(); }
+        });
+    }
+
+    [Theory]
+    [InlineData(700, 500, 900, 500)]  // tela grande: nada muda
+    [InlineData(700, 500, 574, 374)]  // 1366×768 a 125 %: encolhe o excesso
+    [InlineData(700, 500, 300, 220)]  // absurdo: não some
+    public void AlturaDasAbasQueCabe(double janela, double abas, double util, double esperado) =>
+        Assert.Equal(esperado, ConfiguracoesDialog.AlturaDasAbasQueCabe(janela, abas, util));
+
     private static void RunSta(Action scenario)
     {
         Exception? threadEx = null;

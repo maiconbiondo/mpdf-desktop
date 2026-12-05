@@ -98,6 +98,12 @@
                         <Button Command="{Binding PrintCommand}" ToolTip="Imprimir (Ctrl+P)" Width="38" Style="{StaticResource mPdf.Button.Command}">
                             <TextBlock FontFamily="{DynamicResource Fonte.Phosphor}" FontSize="16" Text="{icons:PhosphorIcon printer}"/>
                         </Button>
+                        <!-- Digitalizar (Tarefa 5): câmera de documentos / scanner -> aba nova. Ícone "camera" (o "scan"
+                             é o OCR, logo adiante); não depende de documento aberto. -->
+                        <Button x:Name="BtnDigitalizar" Command="{Binding DigitalizarCommand}" ToolTip="Digitalizar — câmera de documentos ou scanner (Ctrl+Shift+D)"
+                                AutomationProperties.Name="Digitalizar" Width="38" Style="{StaticResource mPdf.Button.Command}">
+                            <TextBlock FontFamily="{DynamicResource Fonte.Phosphor}" FontSize="16" Text="{icons:PhosphorIcon camera}"/>
+                        </Button>
                         <Button Command="{Binding SelectedDocument.ExportImageCommand}" ToolTip="Exportar página como imagem" Width="38" Style="{StaticResource mPdf.Button.Command}">
                             <TextBlock FontFamily="{DynamicResource Fonte.Phosphor}" FontSize="16" Text="{icons:PhosphorIcon export}"/>
                         </Button>

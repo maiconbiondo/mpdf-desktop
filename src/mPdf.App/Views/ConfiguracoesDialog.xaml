@@ -2,7 +2,8 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:icons="clr-namespace:mPdf.App.Icons"
-        Title="Configurações" Width="484" SizeToContent="Height" WindowStartupLocation="CenterOwner"
+        xmlns:local="clr-namespace:mPdf.App.Views"
+        Title="Configurações" Width="580" SizeToContent="Height" WindowStartupLocation="CenterOwner"
         ShowInTaskbar="False" ResizeMode="NoResize" WindowStyle="None" AllowsTransparency="True"
         Background="Transparent" FontFamily="{DynamicResource Fonte.Inter}">
     <Window.Resources>
@@ -13,6 +14,76 @@
                 <ResourceDictionary Source="pack://application:,,,/mPdf.App;component/Themes/mPdfTheme.xaml"/>
             </ResourceDictionary.MergedDictionaries>
             <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+            <local:TemValorParaVisibilidade x:Key="TemTextoVis"/>
+
+            <!-- Digitalizar (Tarefa 6): abas do diálogo. O TabItem global do tema é a ABA DE DOCUMENTO (fundo +
+                 faixa no topo); aqui é uma aba de texto discreta com sublinhado na cor primária. -->
+            <Style x:Key="AbaConfig" TargetType="TabItem">
+                <Setter Property="Foreground" Value="{DynamicResource Cor.TextoSecundario}"/>
+                <Setter Property="FontSize" Value="12.5"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+                <Setter Property="Cursor" Value="Hand"/>
+                <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="TabItem">
+                            <Border x:Name="Bd" Background="Transparent" BorderBrush="Transparent" BorderThickness="0,0,0,2"
+                                    Padding="2,10,2,8" Margin="0,0,20,0" SnapsToDevicePixels="True">
+                                <ContentPresenter ContentSource="Header" TextElement.Foreground="{TemplateBinding Foreground}"/>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsSelected" Value="True">
+                                    <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource Cor.Primaria}"/>
+                                    <Setter Property="Foreground" Value="{DynamicResource Cor.TextoPrimario}"/>
+                                </Trigger>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter Property="Foreground" Value="{DynamicResource Cor.TextoPrimario}"/>
+                                </Trigger>
+                                <Trigger Property="IsKeyboardFocused" Value="True">
+                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Cor.SuperficieHover}"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style x:Key="AbasConfig" TargetType="TabControl">
+                <Setter Property="Background" Value="Transparent"/>
+                <Setter Property="BorderThickness" Value="0"/>
+                <Setter Property="Padding" Value="0"/>
+                <Setter Property="ItemContainerStyle" Value="{StaticResource AbaConfig}"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="TabControl">
+                            <DockPanel>
+                                <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource Cor.BordaSutil}" BorderThickness="0,0,0,1"
+                                        Padding="24,0">
+                                    <StackPanel IsItemsHost="True" Orientation="Horizontal"/>
+                                </Border>
+                                <!-- Revisão final (Minor 11): as duas abas dividem UMA altura (sem pulo ao trocar de aba),
+                                     que encolhe numa tela pequena (ConfiguracoesDialog.AjustarATela). -->
+                                <ContentPresenter ContentSource="SelectedContent"
+                                                  Height="{Binding AlturaDasAbas, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                            </DockPanel>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <!-- Rótulo da coluna esquerda da aba Digitalização. -->
+            <Style x:Key="RotuloCampo" TargetType="TextBlock" BasedOn="{StaticResource mPdf.Dialog.Label}">
+                <Setter Property="VerticalAlignment" Value="Center"/>
+                <Setter Property="Margin" Value="0,0,12,0"/>
+            </Style>
+            <Style x:Key="Ajuda" TargetType="TextBlock">
+                <Setter Property="TextWrapping" Value="Wrap"/>
+                <Setter Property="FontSize" Value="11"/>
+                <Setter Property="Foreground" Value="{DynamicResource Cor.TextoSecundario}"/>
+            </Style>
+            <Style x:Key="ComboCampo" TargetType="ComboBox" BasedOn="{StaticResource mPdf.Combo}">
+                <Setter Property="DisplayMemberPath" Value="Rotulo"/>
+                <Setter Property="SelectedValuePath" Value="Valor"/>
+                <Setter Property="Margin" Value="0,0,0,8"/>
+            </Style>
         </ResourceDictionary>
     </Window.Resources>
     <Border Style="{StaticResource mPdf.Dialog.Superficie}" Margin="16">
@@ -28,7 +99,7 @@
                     </Border>
                     <StackPanel VerticalAlignment="Center" Margin="11,0,0,0">
                         <TextBlock Text="Configurações" Style="{StaticResource mPdf.Dialog.Titulo}"/>
-                        <TextBlock Text="Aparência e atualizações do mPDF" Style="{StaticResource mPdf.Dialog.Subtitulo}"/>
+                        <TextBlock Text="Aparência, atualizações e Digitalização rápida" Style="{StaticResource mPdf.Dialog.Subtitulo}"/>
                     </StackPanel>
                 </StackPanel>
             </Border>
@@ -37,10 +108,13 @@
             <Border DockPanel.Dock="Bottom" Background="{DynamicResource Cor.FundoDialogoRodape}"
                     BorderBrush="{DynamicResource Cor.BordaSutil}" BorderThickness="0,1,0,0"
                     CornerRadius="0,0,13,13" Padding="22,16">
-                <Button Content="Fechar" HorizontalAlignment="Right" IsCancel="True"
+                <Button x:Name="FecharButton" Content="Fechar" HorizontalAlignment="Right" IsCancel="True"
                         Style="{StaticResource mPdf.Button.DialogCancelar}"/>
             </Border>
 
+            <TabControl x:Name="Abas" Style="{StaticResource AbasConfig}" SelectedIndex="{Binding AbaSelecionada}">
+            <TabItem x:Name="AbaGeral" Header="Geral" AutomationProperties.Name="Geral">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" Style="{StaticResource mPdf.ScrollViewer.Fino}">
             <StackPanel Margin="24,22">
                 <!-- Plano 23: o toggle de TEMA saiu daqui — virou um botão sol/lua na barra superior
                      (MainViewModel.ToggleTemaCommand). -->
@@ -130,6 +204,200 @@
                     </TextBlock>
                 </StackPanel>
             </StackPanel>
+            </ScrollViewer>
+            </TabItem>
+            <!-- Digitalizar (Tarefa 6): Digitalização rápida (ícone da bandeja + atalho global). Tem "Salvar" próprio:
+                 a pasta é conferida (gravável) e o Run do HKCU / atalho são re-aplicados juntos. Fechar o diálogo com
+                 alterações pendentes pergunta Salvar/Descartar/Cancelar (revisão final, Minor 10). -->
+            <TabItem x:Name="AbaDigitalizacao" Header="Digitalização" AutomationProperties.Name="Digitalização">
+            <DockPanel DataContext="{Binding Digitalizacao}">
+                <!-- Barra de ações da aba: Testar agora à esquerda; Descartar/Salvar à direita. -->
+                <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Cor.BordaSutil}" BorderThickness="0,1,0,0" Padding="24,12">
+                    <DockPanel>
+                        <Button x:Name="TestarAgoraButton" DockPanel.Dock="Left" Command="{Binding TestarAgoraCommand}"
+                                Style="{StaticResource mPdf.Button.DialogNeutro}" AutomationProperties.Name="Testar agora"
+                                ToolTip="Abre uma prévia da câmera ou do scanner com as opções acima, para o ajuste fino (sem salvar as opções)">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock FontFamily="{DynamicResource Fonte.Phosphor}" FontSize="14" VerticalAlignment="Center"
+                                           Margin="0,0,7,0" Text="{icons:PhosphorIcon camera}"/>
+                                <TextBlock Text="Testar agora" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button x:Name="DescartarButton" Content="Descartar" Command="{Binding DescartarCommand}" Margin="0,0,8,0"
+                                    IsEnabled="{Binding TemAlteracoes}" Style="{StaticResource mPdf.Button.DialogCancelar}"/>
+                            <Button x:Name="SalvarDigitalizacaoButton" Content="Salvar" Command="{Binding SalvarAlteracoesCommand}"
+                                    IsEnabled="{Binding TemAlteracoes}" Style="{StaticResource mPdf.Button.DialogPrimario}"/>
+                        </StackPanel>
+                        <TextBlock x:Name="MensagemSalvoText" Text="{Binding Mensagem}" Foreground="{DynamicResource Cor.Sucesso}"
+                                   FontSize="11.5" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,12,0"
+                                   TextTrimming="CharacterEllipsis"/>
+                    </DockPanel>
+                </Border>
+
+                <ScrollViewer x:Name="RolagemDigitalizacao" VerticalScrollBarVisibility="Auto" Style="{StaticResource mPdf.ScrollViewer.Fino}">
+                <StackPanel Margin="24,18,24,18">
+                    <!-- Erro do Salvar (pasta sem gravação etc.) no topo, onde é visto. -->
+                    <Border x:Name="ErroDigitalizacao" BorderBrush="{DynamicResource Cor.Erro}" BorderThickness="1" CornerRadius="8"
+                            Padding="12,9" Margin="0,0,0,14">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Erro}" Value="{x:Null}">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <TextBlock x:Name="ErroDigitalizacaoText" Text="{Binding Erro}" TextWrapping="Wrap" FontSize="12"
+                                   Foreground="{DynamicResource Cor.Erro}"/>
+                    </Border>
+
+                    <TextBlock Style="{StaticResource Ajuda}" Margin="0,0,0,14"
+                               Text="Clique no ícone do mPDF ao lado do relógio (ou use o atalho) para digitalizar direto para um PDF na pasta escolhida, sem abrir o mPDF."/>
+
+                    <!-- ===== Aparelho ===== -->
+                    <TextBlock Text="Aparelho e imagem" Style="{StaticResource mPdf.Dialog.LabelForte}" Margin="0,0,0,8"/>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="150"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <TextBlock Grid.Row="0" Text="Aparelho" Style="{StaticResource RotuloCampo}" Margin="0,0,12,8"/>
+                        <ComboBox x:Name="CmbAparelhoRapido" Grid.Row="0" Grid.Column="1" Style="{StaticResource ComboCampo}"
+                                  ItemsSource="{Binding Aparelhos}" SelectedValue="{Binding DispositivoId}" AutomationProperties.Name="Aparelho"/>
+                        <TextBlock Grid.Row="1" Text="Cor" Style="{StaticResource RotuloCampo}" Margin="0,0,12,8"/>
+                        <ComboBox x:Name="CmbModoRapido" Grid.Row="1" Grid.Column="1" Style="{StaticResource ComboCampo}"
+                                  ItemsSource="{Binding Modos}" SelectedValue="{Binding Modo}" AutomationProperties.Name="Cor"/>
+                        <TextBlock Grid.Row="2" Text="Papel (câmera)" Style="{StaticResource RotuloCampo}" Margin="0,0,12,8"/>
+                        <ComboBox x:Name="CmbPapelRapido" Grid.Row="2" Grid.Column="1" Style="{StaticResource ComboCampo}"
+                                  ItemsSource="{Binding Papeis}" SelectedValue="{Binding Papel}" AutomationProperties.Name="Papel"/>
+                        <!-- T7: giro fixo para um suporte de câmera fixo (o Automático depende do OCR conseguir ler o texto). -->
+                        <TextBlock Grid.Row="3" Text="Girar a página" Style="{StaticResource RotuloCampo}" Margin="0,0,12,8"/>
+                        <ComboBox x:Name="CmbGiroRapido" Grid.Row="3" Grid.Column="1" Style="{StaticResource ComboCampo}"
+                                  ItemsSource="{Binding Giros}" SelectedValue="{Binding Giro}" AutomationProperties.Name="Girar a página"
+                                  ToolTip="Use um giro fixo se a câmera fica sempre na mesma posição"/>
+                        <TextBlock x:Name="AvisoGiroText" Grid.Row="4" Grid.Column="1" Text="{Binding AvisoGiro}" Style="{StaticResource Ajuda}"
+                                   Margin="0,-3,0,9" Visibility="{Binding AvisoGiro, Converter={StaticResource TemTextoVis}}"/>
+                        <TextBlock Grid.Row="5" Text="Resolução (scanner)" Style="{StaticResource RotuloCampo}" Margin="0,0,12,8"/>
+                        <ComboBox x:Name="CmbResolucaoRapida" Grid.Row="5" Grid.Column="1" Style="{StaticResource ComboCampo}"
+                                  ItemsSource="{Binding Resolucoes}" SelectedValue="{Binding Dpi}" AutomationProperties.Name="Resolução"/>
+                        <TextBlock Grid.Row="6" Text="Origem (scanner)" Style="{StaticResource RotuloCampo}" Margin="0,0,12,8"/>
+                        <ComboBox x:Name="CmbOrigemRapida" Grid.Row="6" Grid.Column="1" Style="{StaticResource ComboCampo}"
+                                  ItemsSource="{Binding Origens}" SelectedValue="{Binding Origem}" AutomationProperties.Name="Origem"/>
+                    </Grid>
+                    <CheckBox x:Name="OcrRapidoCheckBox" Content="Reconhecer o texto (OCR) para poder pesquisar no PDF" Margin="0,4,0,0"
+                              IsChecked="{Binding Ocr}" Style="{StaticResource mPdf.Check}"/>
+
+                    <Border BorderBrush="{DynamicResource Cor.BordaSutil}" BorderThickness="0,1,0,0" Margin="0,16,0,14"/>
+
+                    <!-- ===== Arquivo ===== -->
+                    <TextBlock Text="Arquivo" Style="{StaticResource mPdf.Dialog.LabelForte}" Margin="0,0,0,8"/>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="150"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <TextBlock Grid.Row="0" Text="Pasta" Style="{StaticResource RotuloCampo}"/>
+                        <TextBox x:Name="PastaRapidaTextBox" Grid.Row="0" Grid.Column="1" Style="{StaticResource mPdf.Input}" Height="32" Padding="8,0"
+                                 VerticalContentAlignment="Center" Text="{Binding Pasta, UpdateSourceTrigger=PropertyChanged}"
+                                 AutomationProperties.Name="Pasta"/>
+                        <Button x:Name="EscolherPastaButton" Grid.Row="0" Grid.Column="2" Content="Escolher…" Margin="8,0,0,0"
+                                Command="{Binding EscolherPastaCommand}" Style="{StaticResource mPdf.Button.DialogNeutro}"/>
+                        <TextBlock Grid.Row="1" Text="Nome do arquivo" Style="{StaticResource RotuloCampo}" Margin="0,10,12,0"/>
+                        <TextBox x:Name="PadraoNomeTextBox" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,10,0,0" Height="32" Padding="8,0"
+                                 Style="{StaticResource mPdf.Input}" VerticalContentAlignment="Center"
+                                 Text="{Binding PadraoNome, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Nome do arquivo"/>
+                        <StackPanel Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,6,0,0">
+                            <TextBlock x:Name="ExemploNomeText" Text="{Binding Exemplo}" FontSize="12" TextTrimming="CharacterEllipsis"
+                                       Foreground="{DynamicResource Cor.TextoPrimario}"/>
+                            <TextBlock Style="{StaticResource Ajuda}" Margin="0,3,0,0"
+                                       Text="Use {data}, {hora} e {seq} (contador 001, 002…). Um arquivo com o mesmo nome nunca é substituído."/>
+                        </StackPanel>
+                    </Grid>
+
+                    <Border BorderBrush="{DynamicResource Cor.BordaSutil}" BorderThickness="0,1,0,0" Margin="0,16,0,14"/>
+
+                    <!-- ===== Clique e atalho ===== -->
+                    <TextBlock Text="Clique e atalho" Style="{StaticResource mPdf.Dialog.LabelForte}" Margin="0,0,0,8"/>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="150"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <TextBlock Grid.Row="0" Text="Ao clicar" Style="{StaticResource RotuloCampo}" Margin="0,0,12,8"/>
+                        <ComboBox x:Name="CmbCliqueRapido" Grid.Row="0" Grid.Column="1" Style="{StaticResource ComboCampo}"
+                                  ItemsSource="{Binding Cliques}" SelectedValue="{Binding Clique}" AutomationProperties.Name="Ao clicar"/>
+                        <TextBlock Grid.Row="1" Text="Sensibilidade do lote" Style="{StaticResource RotuloCampo}" Margin="0,0,12,8"
+                                   Visibility="{Binding EhLote, Converter={StaticResource BoolToVis}}"/>
+                        <ComboBox x:Name="CmbSensibilidade" Grid.Row="1" Grid.Column="1" Style="{StaticResource ComboCampo}"
+                                  ItemsSource="{Binding Sensibilidades}" SelectedValue="{Binding Sensibilidade}"
+                                  Visibility="{Binding EhLote, Converter={StaticResource BoolToVis}}" AutomationProperties.Name="Sensibilidade do lote"/>
+                        <TextBlock Grid.Row="2" Text="Atalho de teclado" Style="{StaticResource RotuloCampo}"/>
+                        <DockPanel Grid.Row="2" Grid.Column="1">
+                            <Button x:Name="LimparAtalhoButton" DockPanel.Dock="Right" Content="Nenhum" Margin="6,0,0,0"
+                                    Command="{Binding LimparAtalhoCommand}" Style="{StaticResource mPdf.Button.DialogNeutro}"
+                                    ToolTip="Sem atalho de teclado"/>
+                            <Button x:Name="PadraoAtalhoButton" DockPanel.Dock="Right" Content="Padrão" Margin="6,0,0,0"
+                                    Command="{Binding RestaurarAtalhoPadraoCommand}" Style="{StaticResource mPdf.Button.DialogNeutro}"
+                                    ToolTip="Volta para Ctrl+Alt+D"/>
+                            <TextBox x:Name="AtalhoTextBox" Style="{StaticResource mPdf.Input}" Height="32" Padding="8,0" IsReadOnly="True"
+                                     IsReadOnlyCaretVisible="False" VerticalContentAlignment="Center" FontWeight="SemiBold"
+                                     Text="{Binding TextoDoAtalho, Mode=OneWay}" Cursor="Hand"
+                                     ToolTip="Clique aqui e aperte a combinação (por exemplo, Ctrl+Alt+D)"
+                                     AutomationProperties.Name="Atalho de teclado"
+                                     PreviewKeyDown="Atalho_PreviewKeyDown" PreviewKeyUp="Atalho_PreviewKeyUp"
+                                     GotKeyboardFocus="Atalho_GotKeyboardFocus" LostKeyboardFocus="Atalho_LostKeyboardFocus"/>
+                        </DockPanel>
+                        <TextBlock Grid.Row="3" Grid.Column="1" Style="{StaticResource Ajuda}" Margin="0,5,0,0"
+                                   Text="Clique na caixa e aperte a combinação. Funciona mesmo com o mPDF escondido."/>
+                    </Grid>
+                    <!-- Conflito / atalho recusado. -->
+                    <TextBlock x:Name="AvisoAtalhoText" Text="{Binding AvisoAtalho}" TextWrapping="Wrap" FontSize="12" Margin="150,6,0,0"
+                               Foreground="{DynamicResource Cor.Erro}">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding AvisoAtalho}" Value="{x:Null}">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+
+                    <StackPanel Margin="0,14,0,0">
+                        <CheckBox x:Name="IniciarComWindowsCheckBox" Content="Iniciar com o Windows (ícone ao lado do relógio)"
+                                  IsChecked="{Binding IniciarComWindows}" Style="{StaticResource mPdf.Check}"/>
+                        <TextBlock Style="{StaticResource Ajuda}" Margin="27,4,0,0"
+                                   Text="O mPDF fica pronto no ícone desde o login. Fechar a janela só esconde o mPDF; para encerrar, use Sair no menu do ícone."/>
+                    </StackPanel>
+                </StackPanel>
+                </ScrollViewer>
+            </DockPanel>
+            </TabItem>
+            </TabControl>
         </DockPanel>
     </Border>
 </Window>

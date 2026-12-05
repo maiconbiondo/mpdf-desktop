@@ -49,13 +49,22 @@
                                    Text="{icons:PhosphorIcon file-arrow-up}" HorizontalAlignment="Center"/>
                         <TextBlock Text="Arraste um PDF aqui para começar" FontSize="13"
                                    Foreground="{DynamicResource Cor.TextoSecundario}" HorizontalAlignment="Center" Margin="0,14,0,0"/>
-                        <Button Command="{Binding OpenFileCommand}" Style="{StaticResource mPdf.Button.Primario}"
-                                HorizontalAlignment="Center" Margin="0,14,0,0">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock FontFamily="{DynamicResource Fonte.PhosphorFill}" FontSize="15" Text="{icons:PhosphorIcon folder-open}" VerticalAlignment="Center"/>
-                                <TextBlock Text="Abrir arquivo…" Margin="8,0,0,0" VerticalAlignment="Center"/>
-                            </StackPanel>
-                        </Button>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,14,0,0">
+                            <Button Command="{Binding OpenFileCommand}" Style="{StaticResource mPdf.Button.Primario}">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock FontFamily="{DynamicResource Fonte.PhosphorFill}" FontSize="15" Text="{icons:PhosphorIcon folder-open}" VerticalAlignment="Center"/>
+                                    <TextBlock Text="Abrir arquivo…" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            <!-- Digitalizar (Tarefa 5): ao lado do Abrir — câmera de documentos ou scanner -> aba nova. -->
+                            <Button x:Name="BtnDigitalizar" Command="{Binding DigitalizarCommand}" Style="{StaticResource mPdf.Button.Contornado}"
+                                    Margin="10,0,0,0" ToolTip="Câmera de documentos ou scanner (Ctrl+Shift+D)">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock FontFamily="{DynamicResource Fonte.Phosphor}" FontSize="15" Foreground="{DynamicResource Cor.IconeAzul}" Text="{icons:PhosphorIcon camera}" VerticalAlignment="Center"/>
+                                    <TextBlock Text="Digitalizar…" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
                     </StackPanel>
                 </Border>
 

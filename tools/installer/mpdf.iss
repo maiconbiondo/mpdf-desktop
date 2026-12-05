@@ -87,6 +87,10 @@ PrivilegesRequired=admin
 Password={#InstallPassword}
 Encryption=yes
 #endif
+; Revisao final (Minor 19): o app e net10.0-windows10.0.19041.0 (SupportedOSPlatformVersion 10.0.19041.0, WinRT da
+; camera/scanner) - o Windows 10 2004 e o minimo. Um LTSC 2019 (17763) recebe a mensagem do Inno em vez de instalar
+; um app nao testado ali. Teste estrutural casa com o csproj.
+MinVersion=10.0.19041
 ; Publish self-contained win-x64 - so roda em Windows x64.
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -97,13 +101,14 @@ InfoBeforeFile=..\..\docs\licencas\AVISO-mPDF.txt
 ChangesAssociations=yes
 
 ; --- Plano 18 (Task 2): atualizacao SILENCIOSA + relaunch ---------------------------------------------
-; AppMutex: nome GLOBAL de um mutex que o app SEGURA pela vida inteira (constante
-; SingleInstanceNames.UpdateAppMutexName no codigo do app - FONTE UNICA DA VERDADE; um teste estrutural
-; garante que este valor == aquela constante, senao o Inno nao detecta a instancia). Com ele o
-; instalador detecta o mPDF rodando e, junto de CloseApplications=yes, ESPERA a instancia fechar antes
-; de trocar os arquivos do .exe em uso (troca robusta durante a atualizacao silenciosa). O valor DEVE
-; bater EXATAMENTE com a constante do app - NAO editar um lado sem o outro.
-AppMutex=Global\mPDF-Update-Mutex-C267C7BD
+; Revisao final C1: SEM a diretiva AppMutex=. O farol Global\mPDF-Update-Mutex-C267C7BD (constante
+; SingleInstanceNames.UpdateAppMutexName do app) e conferido pelo [Code] abaixo (InitializeSetup e
+; InitializeUninstall), DEPOIS de pedir a toda instancia do mPDF (qualquer sessao) que saia pelo evento global
+; Global\mPDF-Encerrar-Para-Atualizar-C267C7BD e esperar o farol sumir. Motivo: com "Iniciar com o Windows" o
+; mPDF mora escondido no icone da bandeja e segurava o farol para sempre - a checagem do AppMutex= cancelava a
+; atualizacao/desinstalacao silenciosa (a caixa suprimida responde Cancelar). A ajuda do Inno nao diz se a checagem
+; do AppMutex= roda antes ou depois do InitializeSetup; fazendo a checagem toda no [Code], a ordem nao importa.
+; Testes estruturais (SilentUpdateInstallerTests) gravam os dois nomes contra as constantes do app.
 CloseApplications=yes
 ; RestartApplications=no: o relaunch do app e feito pela secao [Run] abaixo (runasoriginaluser, des-
 ; elevado), NAO pelo mecanismo de Restart Manager do Inno (que reabriria elevado, como o instalador).
@@ -283,6 +288,13 @@ Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.rtf\shell\mPDFConv
 Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.rtf\shell\mPDFConverter"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#MyAppExeName},0"; Tasks: converterpdf
 Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.rtf\shell\mPDFConverter\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Tasks: converterpdf
 
+; Digitalizar (Tarefa 6): "Iniciar com o Windows" grava o valor mPDF no Run do HKCU ("<exe>" --bandeja)
+; pelo PROPRIO app, so quando o usuario liga a opcao. ValueType none + dontcreatekey: a instalacao nao cria
+; nem grava nada; uninsdeletevalue: a desinstalacao apaga o valor. Limite: HKCU aqui e o do usuario que
+; DESINSTALA (o desinstalador roda elevado, normalmente como o mesmo usuario); para outros usuarios o valor
+; que sobrar aponta para um exe que nao existe mais e o Windows so o ignora.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "mPDF"; Flags: uninsdeletevalue dontcreatekey
+
 ; A configuracao do usuario (%AppData%\mPDF) NAO e tocada pelo instalador nem pelo
 ; desinstalador - sobrevive a desinstalacoes/atualizacoes (ver docs/rollout.md).
 
@@ -298,7 +310,95 @@ Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.rtf\shell\mPDFConv
 ; "Atualizar" da UI NAO passa /NORELAUNCH, entao continua reabrindo (comportamento identico ao de hoje).
 Filename: "{app}\{#MyAppExeName}"; Description: "Iniciar o mPDF"; Flags: nowait postinstall runasoriginaluser; Check: DeveReabrir
 
+[UninstallRun]
+; Digitalizar (Tarefa 6): antes de apagar os arquivos, o proprio mPDF remove o registro das notificacoes do
+; Windows (ToastNotificationManagerCompat.Uninstall: AUMID e servidor COM do ativador no HKCU + icone em cache
+; no LocalAppData) e o valor mPDF do Run do HKCU. runhidden: sem janela; o app sai sozinho em seguida.
+; Revisao final (Minor 1) - perfil: o desinstalador roda elevado e [UninstallRun] nao aceita runasoriginaluser
+; (so [Run]; ExecAsOriginalUser nao existe na desinstalacao). Pelo Painel/Configuracoes o elevado e o MESMO usuario
+; (UAC de consentimento): o HKCU limpo e o certo. Pelo RMM (SYSTEM) ou por outro admin, o HKCU limpo e o dele; no
+; perfil do usuario sobram o valor Run e o AUMID apontando para um exe que nao existe - o Windows ignora os dois.
+; Decisao: manter aqui (cobre o caso comum) e documentar em docs/rollout.md; numa reinstalacao a copia instalada do
+; app reescreve o Run na partida (InicializacaoComWindows.Sincronizar).
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--limpar-notificacoes"; Flags: runhidden waituntilterminated; RunOnceId: "mPDFLimparNotificacoes"
+
 [Code]
+// ---------------------------------------------------------------------------------------------------------------
+// Revisao final C1 - "sair para atualizar". Antes de instalar/desinstalar: pede a TODA instancia do mPDF (qualquer
+// sessao, inclusive a escondida no icone da bandeja) que saia, pelo evento global que o app escuta
+// (SingleInstanceNames.EncerrarParaAtualizarEventName); espera o farol (SingleInstanceNames.UpdateAppMutexName)
+// sumir por ate ESPERA_MS - o app salva um lote aberto (prazo de 10 s, ServicoDigitalizacaoRapida.
+// PrazoParaSalvarAoSair) e solta camera/atalho/farol. Depois rearma o evento (ResetEvent: uma instancia aberta em
+// seguida nao pode encontrar o evento ainda ligado). Uma instancia com documento nao salvo NAO sai: o instalador
+// interativo pede para fechar (Repetir/Cancelar); o silencioso (/SUPPRESSMSGBOXES) responde Cancelar e sai com erro -
+// o RMM tenta de novo. API do Windows direto do Pascal Script (OpenEventW/SetEvent/ResetEvent): nao depende do exe
+// antigo (2.19 nem tem o evento: OpenEvent falha e so a espera do farol vale) nem roda nada do {app} como SYSTEM.
+const
+  MPDF_FAROL = 'Global\mPDF-Update-Mutex-C267C7BD';
+  MPDF_EVENTO_ENCERRAR = 'Global\mPDF-Encerrar-Para-Atualizar-C267C7BD';
+  EVENT_MODIFY_STATE = $0002;
+  ESPERA_MS = 30000;
+  PASSO_MS = 250;
+
+function OpenEvent(dwDesiredAccess: DWORD; bInheritHandle: BOOL; lpName: String): THandle;
+  external 'OpenEventW@kernel32.dll stdcall';
+function SetEvent(hEvent: THandle): BOOL;
+  external 'SetEvent@kernel32.dll stdcall';
+function ResetEvent(hEvent: THandle): BOOL;
+  external 'ResetEvent@kernel32.dll stdcall';
+function CloseHandle(hObject: THandle): BOOL;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+// True = farol livre (nenhum mPDF aberto, ou todos sairam a tempo).
+function EncerrarInstanciasEEsperar(): Boolean;
+var
+  Evento: THandle;
+  Esperado: Integer;
+begin
+  Result := not CheckForMutexes(MPDF_FAROL);
+  if Result then
+    Exit;
+  Evento := OpenEvent(EVENT_MODIFY_STATE, False, MPDF_EVENTO_ENCERRAR);
+  if Evento <> 0 then
+    SetEvent(Evento);
+  Esperado := 0;
+  while CheckForMutexes(MPDF_FAROL) and (Esperado < ESPERA_MS) do
+  begin
+    Sleep(PASSO_MS);
+    Esperado := Esperado + PASSO_MS;
+  end;
+  if Evento <> 0 then
+  begin
+    ResetEvent(Evento);
+    CloseHandle(Evento);
+  end;
+  Result := not CheckForMutexes(MPDF_FAROL);
+end;
+
+// Mesma pergunta para instalar e desinstalar. Silencioso: SuppressibleMsgBox devolve o padrao (Cancelar).
+function MpdfLiberado(): Boolean;
+begin
+  Result := EncerrarInstanciasEEsperar();
+  while not Result do
+  begin
+    if SuppressibleMsgBox('O mPDF está aberto com documentos não salvos (ou em outra sessão do Windows).' + #13#10 + #13#10 +
+      'Salve e feche o mPDF e clique em Repetir, ou em Cancelar para sair.',
+      mbError, MB_RETRYCANCEL, IDCANCEL) <> IDRETRY then
+      Exit;
+    Result := EncerrarInstanciasEEsperar();
+  end;
+end;
+
+function InitializeSetup(): Boolean;
+begin
+  Result := MpdfLiberado();
+end;
+
+function InitializeUninstall(): Boolean;
+begin
+  Result := MpdfLiberado();
+end;
+
 // Devolve False quando /NORELAUNCH esta na linha de comando (update silencioso do RMM: nao reabre o
 // mPDF na estacao). Sem o parametro, devolve True e o relaunch da secao [Run] acontece como sempre.
 function DeveReabrir(): Boolean;

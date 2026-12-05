@@ -63,7 +63,8 @@
          Family names REAIS lidos das fontes (GlyphTypeface): "Inter" agrupa os 4 pesos estáticos
          (400/500/600/700 -> Normal/Medium/SemiBold/Bold, escolhidos por FontWeight); Phosphor tem 3
          famílias SEPARADAS por variante ("Phosphor"/"Phosphor-Fill"/"Phosphor-Bold" — o Win32 family
-         name de cada arquivo), compartilhando o MESMO code point por nome de ícone.
+         name de cada arquivo), compartilhando o MESMO code point por nome de ícone. Exceção: o WPF agrupa
+         Phosphor-Bold sob "Phosphor" (tira o "Bold" do nome) — Fonte.PhosphorBold aponta o arquivo, ver abaixo.
 
          DEFAULT DE FONTE ADIADO PRO T2 (medido): setar FontFamily=Inter na MainWindow HOJE (sobre a
          ToolBarTray atual, ainda não redesenhada) alarga os botões o bastante pra empurrar o último
@@ -110,7 +111,10 @@
     <FontFamily x:Key="Fonte.Inter">pack://application:,,,/mPdf.App;component/Assets/Fonts/#Inter</FontFamily>
     <FontFamily x:Key="Fonte.Phosphor">pack://application:,,,/mPdf.App;component/Assets/Fonts/#Phosphor</FontFamily>
     <FontFamily x:Key="Fonte.PhosphorFill">pack://application:,,,/mPdf.App;component/Assets/Fonts/#Phosphor-Fill</FontFamily>
-    <FontFamily x:Key="Fonte.PhosphorBold">pack://application:,,,/mPdf.App;component/Assets/Fonts/#Phosphor-Bold</FontFamily>
+    <!-- Bold aponta o ARQUIVO (…/Phosphor-Bold.ttf#Phosphor), não a pasta: o WPF/DirectWrite tira o "Bold" do
+         family name "Phosphor-Bold" e agrupa o arquivo sob "Phosphor" (peso Bold) — "#Phosphor-Bold" sobre a pasta
+         não existe e caía em Arial (tique do mPdf.Check como caixa vazia). Guarda: FontesDoTemaTests. -->
+    <FontFamily x:Key="Fonte.PhosphorBold">pack://application:,,,/mPdf.App;component/Assets/Fonts/Phosphor-Bold.ttf#Phosphor</FontFamily>
 
     <!-- ============================ ESCALA DE ESPAÇAMENTO ============================
          Thickness (não Double): consumo real é Padding/Margin, cujo tipo é Thickness — um
@@ -1262,7 +1266,7 @@
         <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="Height" Value="32"/>
         <Setter Property="Padding" Value="12,0"/>
-        <Setter Property="Margin" Value="0,0,6,0"/>
+        <Setter Property="Margin" Value="0,3,6,3"/>
         <Setter Property="FontSize" Value="12"/>
         <Setter Property="FontWeight" Value="Medium"/>
         <Setter Property="Cursor" Value="Hand"/>

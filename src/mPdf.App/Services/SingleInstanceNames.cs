@@ -40,6 +40,10 @@ public static class SingleInstanceNames
     // reusa o prefixo do `AppId` do produto (o GUID de `mpdf.iss`, C267C7BD...) por rastreabilidade.
     public const string UpdateAppMutexName = @"Global\mPDF-Update-Mutex-C267C7BD";
 
+    // Revisão final C1 — evento GLOBAL "encerrar para atualizar" (ver EncerramentoParaAtualizar.cs). O `[Code]` do
+    // mpdf.iss sinaliza este nome antes da checagem do farol acima; um teste estrutural grava a igualdade.
+    public const string EncerrarParaAtualizarEventName = @"Global\mPDF-Encerrar-Para-Atualizar-C267C7BD";
+
     private static string BuildName(string kind)
     {
         // Backslash não é válido em nome de mutex/pipe (fora o prefixo "Local\"/"Global\") -- um

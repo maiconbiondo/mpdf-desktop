@@ -76,6 +76,8 @@ internal static class UiPromptsTestGuard
         UiPrompts.CreateOcrProgress = () => new ThrowingOcrProgressService();
         // Task 7 (SDD "Salvar como PDF/A"):
         UiPrompts.CreatePdfADialog = () => new ThrowingPdfADialogService();
+        // Digitalizar (Tarefa 5):
+        UiPrompts.CreateDigitalizarDialog = () => new ThrowingDigitalizarDialogService();
     }
 
     /// <summary>Plano 18 — seta `MPDF_CONFIG_DIR` pra uma pasta nova sob `Path.GetTempPath()`, única por
@@ -220,4 +222,10 @@ internal sealed class ThrowingPdfADialogService : IPdfADialogService
 {
     public PdfAEscolha? Perguntar() =>
         throw UiPromptsTestGuard.Guard(nameof(UiPrompts.CreatePdfADialog), "um IPdfADialogService fake");
+}
+
+internal sealed class ThrowingDigitalizarDialogService : IDigitalizarDialogService
+{
+    public mPdf.App.ViewModels.ResultadoDigitalizacao? Digitalizar(mPdf.Documents.AppConfig? config) =>
+        throw UiPromptsTestGuard.Guard(nameof(UiPrompts.CreateDigitalizarDialog), "um IDigitalizarDialogService fake");
 }

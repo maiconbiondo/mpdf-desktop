@@ -819,9 +819,20 @@ public sealed class DocumentSession : IDisposable
     /// Chamada 1x na inicialização do app (`MainWindow` ctor, MESMO call site/mesmo try/catch do sweep
     /// de undo/redo), com o MESMO raciocínio de `maxAge` (default 24h — nunca apagar a pasta de uma
     /// sessão ATIVA, só velha o bastante pra ser improvável que ainda esteja em uso).
+    ///
+    /// Digitalizar (Tarefa 3): varre também `scan-*` — a pasta temporária por digitalização do scanner
+    /// (`%TEMP%\mPDF\scan-<guid>`, `DigitalizacaoEmPastaTemporaria`), apagada no fim de cada digitalização mas deixada
+    /// para trás se o processo morre no meio. Mesma raiz, mesma idade mínima.
     public static void SweepOrphanConvertedImageDirectories(TimeSpan? maxAge = null) =>
-        SweepOrphanDirectories(
-            Path.Combine(Path.GetTempPath(), "mPDF"), "open-*", maxAge ?? TimeSpan.FromHours(24));
+        SweepOrphanConvertedImageDirectories(
+            Path.Combine(Path.GetTempPath(), "mPDF"), maxAge ?? TimeSpan.FromHours(24));
+
+    /// `internal`, testável contra uma raiz temporária própria (mesmo padrão dos outros sweeps).
+    internal static void SweepOrphanConvertedImageDirectories(string root, TimeSpan maxAge)
+    {
+        SweepOrphanDirectories(root, "open-*", maxAge);
+        SweepOrphanDirectories(root, "scan-*", maxAge);
+    }
 
     /// Núcleo GENERALIZADO (Task 2, Plano 7, fix Important 1) do sweep best-effort de pastas órfãs sob
     /// `root` — `prefix` é o padrão de `Directory.EnumerateDirectories` (ex.: `"undo-*"`/`"open-*"`),

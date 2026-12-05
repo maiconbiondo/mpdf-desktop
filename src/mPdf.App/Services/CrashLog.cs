@@ -16,8 +16,10 @@ namespace mPdf.App.Services;
 /// máquina em teste.
 public static class CrashLog
 {
-    public static string DefaultDirectory =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "mPDF", "logs");
+    /// `<AppConfig.DefaultDirectory>\logs` = %AppData%\mPDF\logs em produção. Herda o override de isolamento de
+    /// teste `MPDF_CONFIG_DIR` (setado só pelo `[ModuleInitializer]` do assembly de testes): caminhos de produção que
+    /// caem no `CrashLog.Append` padrão durante os testes não sujam mais o erros.log REAL de quem roda a suíte.
+    public static string DefaultDirectory => Path.Combine(mPdf.Documents.AppConfig.DefaultDirectory, "logs");
 
     /// Caminho completo do arquivo de log em produção — usado na mensagem pt-BR mostrada ao usuário
     /// (`App.OnDispatcherUnhandledException`), pra que o resgate (C1, mesmo espírito de
