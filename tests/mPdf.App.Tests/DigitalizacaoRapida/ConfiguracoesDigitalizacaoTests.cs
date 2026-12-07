@@ -237,6 +237,39 @@ public sealed class ConfiguracoesDigitalizacaoTests : IDisposable
         Assert.Null(vm.AvisoGiro);
     }
 
+    // v2.21.0 "Qualidade da imagem": 4 opções novas, padrão = v2.20.0; salvam/descartam como as outras.
+    [Fact]
+    public async Task Qualidade_PadraoDaV2_20_SalvaEDescarta()
+    {
+        var vm = Vm();
+        Assert.Equal((0, RealceDaFolha.Normal, NitidezDaFolha.Nenhuma, CompressaoDaPagina.Normal), (vm.ResolucaoFinal, vm.Realce, vm.Nitidez, vm.Compressao));
+        Assert.Same(OpcoesDeQualidade.Resolucoes, vm.ResolucoesFinais);
+        Assert.Same(OpcoesDeQualidade.Realces, vm.Realces);
+        Assert.Same(OpcoesDeQualidade.Nitidezes, vm.Nitidezes);
+        Assert.Same(OpcoesDeQualidade.Compressoes, vm.Compressoes);
+
+        vm.ResolucaoFinal = 300;
+        Assert.True(vm.TemAlteracoes);
+        Assert.Equal(300, vm.Montar().Qualidade.Resolucao);
+        vm.Descartar();
+        Assert.Equal(0, vm.ResolucaoFinal);
+        Assert.False(vm.TemAlteracoes);
+
+        vm.ResolucaoFinal = 600;
+        vm.Realce = RealceDaFolha.Suave;
+        vm.Nitidez = NitidezDaFolha.Forte;
+        vm.Compressao = CompressaoDaPagina.SemPerdas;
+        Assert.Equal(new QualidadeDaImagem(600, RealceDaFolha.Suave, NitidezDaFolha.Forte, CompressaoDaPagina.SemPerdas), vm.Montar().Qualidade);
+        Assert.True(await vm.SalvarAsync());
+        var o = new AppConfig(_dir).DigitalizacaoRapida;
+        Assert.Equal(((int?)600, "Suave", "Forte", "SemPerdas"), (o.Resolucao, o.Realce, o.Nitidez, o.Compressao));
+        Assert.Equal(ConfigRapida.PastaPadrao, ConfigRapida.De(o).Pasta);
+        var reaberta = Vm();
+        Assert.Equal((600, RealceDaFolha.Suave, NitidezDaFolha.Forte, CompressaoDaPagina.SemPerdas),
+            (reaberta.ResolucaoFinal, reaberta.Realce, reaberta.Nitidez, reaberta.Compressao));
+        Assert.False(reaberta.TemAlteracoes);
+    }
+
     [Fact]
     public void CapturarTecla_SoModificador_MostraParcial()
     {

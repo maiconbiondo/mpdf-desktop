@@ -403,6 +403,44 @@ public class MontadorDePdfDigitalizadoTests(Xunit.Abstractions.ITestOutputHelper
         BlocoEm(c, 0.25, 0.76, usuario + orientador, $"câmera: usuário {usuario} + orientador {orientador}");
     }
 
+    /// Revisão I3: a página que o diálogo já codificou (para o tamanho estimado) vai PRONTA ao motor — o Concluir não
+    /// codifica de novo. Se o orientador pedir giro, o re-preparo descarta a pronta (ela é da página sem giro).
+    [Fact]
+    public void Preparar_ComPaginaPronta_UsaElaSemProcessar_ENoGiroDoOrientadorPreparaDeNovo()
+    {
+        var foto = FotoA4();
+        var opcoes = new OpcoesDaFolha(ModoDeCor.TonsDeCinza);
+        var pronta = MontadorDePdfDigitalizado.Preparar(new PaginaParaMontar(foto, opcoes));
+        var marcada = pronta with { Escolha = "pronta do diálogo" };
+        var p = new PaginaParaMontar(foto, opcoes, Pronta: marcada);
+        Assert.Same(marcada, MontadorDePdfDigitalizado.Preparar(p));
+        Assert.Same(marcada, MontadorDePdfDigitalizado.Preparar(p, new OrientadorFake(0), default));
+        var girada = MontadorDePdfDigitalizado.Preparar(p, new OrientadorFake(90), default);
+        Assert.NotSame(marcada, girada);
+        Assert.Equal(pronta.Largura, girada.Altura);
+        Assert.Equal(pronta.Imagem, MontadorDePdfDigitalizado.Preparar(new PaginaParaMontar(foto, opcoes)).Imagem); // determinístico
+    }
+
+    /// Revisão M5: o re-preparo pedido pelo orientador MANTÉM a qualidade (resolução final e compressão) — uma troca de
+    /// `with` por `new OpcoesDaFolha(...)` no montador perderia as opções em silêncio.
+    [Fact]
+    public void Preparar_ReprepararDoOrientador_MantemAQualidade()
+    {
+        var cam = new PaginaParaMontar(FotoA4(), new OpcoesDaFolha(ModoDeCor.TonsDeCinza, Resolucao: 250,
+            Compressao: CompressaoDaPagina.SemPerdas));
+        var o = new OrientadorFake(90);
+        var c = MontadorDePdfDigitalizado.Preparar(cam, o, default);
+        Assert.Single(o.Vistas);
+        Assert.Equal(250, c.Dpi);
+        Assert.Equal(FormatoDaImagem.Png, c.Formato);
+        Assert.Equal(o.Vistas[0].Largura, c.Altura); // girou de fato (re-preparou)
+
+        var scan = new PaginaParaMontar(ComBloco(), new OpcoesDaFolha(ModoDeCor.TonsDeCinza, Compressao: CompressaoDaPagina.SemPerdas));
+        var cs = MontadorDePdfDigitalizado.Preparar(scan, new OrientadorFake(90), default);
+        Assert.Equal(FormatoDaImagem.Png, cs.Formato);
+        Assert.StartsWith("cinza: PNG 8 bits sem perdas", cs.Escolha);
+    }
+
     [Fact]
     public void Preparar_CameraComOrientador_GiraAFolhaProcessada()
     {

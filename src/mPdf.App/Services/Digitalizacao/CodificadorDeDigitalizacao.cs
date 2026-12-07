@@ -16,33 +16,46 @@ public sealed record PaginaCodificada(
     int Altura,
     double Dpi,
     string Escolha,
-    int? TamanhoDaAlternativa = null);
+    int? TamanhoDaAlternativa = null,
+    double DpiNativo = 0)
+{
+    /// v2.21.0 (revisão I2): o detalhe real da página (o menor entre o dpi gravado e o nativo da câmera).
+    public double DpiEfetivo => DpiNativo > 0 ? Math.Min(Dpi, DpiNativo) : Dpi;
+}
 
 /// Codificação das páginas DIGITALIZADAS (Tarefa 3) — caminho SEPARADO do `ImageDecoding` do "abrir imagens" de
 /// propósito: lá um BMP colorido aberto pelo usuário vira PNG sem perdas (captura de tela, arte de traço); aqui uma
 /// página digitalizada colorida é fotografia de papel e vira JPEG q90, venha do scanner em BMP, PNG ou TIFF. Regras do
 /// plano: P&B -> PNG de 1 bit; cinza -> JPEG q88 de 8 bits OU PNG de 8 bits, o MENOR dos dois; colorido -> JPEG q90.
+/// v2.21.0: a <see cref="CompressaoDaPagina"/> escolhe a qualidade do JPEG (Econômica q74, Normal = as de cima, Alta q95)
+/// ou PNG sem perdas; o padrão (Normal) é byte a byte o da v2.20.0. P&B é PNG de 1 bit em todas.
 public static class CodificadorDeDigitalizacao
 {
     public const int QualidadeCor = 90;
     public const int QualidadeCinza = 88;
+    /// "q75" do plano, mas 74: o JpegBitmapEncoder do WPF só repassa QualityLevel ao WIC quando ele é DIFERENTE do
+    /// default da propriedade (75) — com 75 o WIC usa o próprio default (0,9) e sai byte a byte igual ao q90 (medido).
+    public const int QualidadeEconomica = 74;
+    public const int QualidadeAlta = 95;
 
     /// Folha da câmera já processada (`ProcessadorDeFolha`).
-    public static PaginaCodificada Codificar(FolhaProcessada folha)
+    public static PaginaCodificada Codificar(FolhaProcessada folha, CompressaoDaPagina compressao = CompressaoDaPagina.Normal)
     {
         ArgumentNullException.ThrowIfNull(folha);
         double dpi = folha.Dpi > 0 ? folha.Dpi : 96;
-        return folha.Formato switch
+        var codificada = folha.Formato switch
         {
             FormatoDePixels.PretoEBranco => PretoEBranco(folha.Pixels, folha.Largura, folha.Altura, dpi),
-            FormatoDePixels.Cinza8 => Cinza(Criar(folha.Pixels, folha.Largura, folha.Altura, dpi, PixelFormats.Gray8, folha.Largura), dpi),
-            _ => Colorido(Criar(folha.Pixels, folha.Largura, folha.Altura, dpi, PixelFormats.Bgr24, folha.Largura * 3), dpi),
+            FormatoDePixels.Cinza8 => Cinza(Criar(folha.Pixels, folha.Largura, folha.Altura, dpi, PixelFormats.Gray8, folha.Largura), dpi, compressao),
+            _ => Colorido(Criar(folha.Pixels, folha.Largura, folha.Altura, dpi, PixelFormats.Bgr24, folha.Largura * 3), dpi, compressao),
         };
+        return folha.DpiNativo > 0 ? codificada with { DpiNativo = folha.DpiNativo } : codificada;
     }
 
     /// Página do scanner (PNG/BMP/TIFF/JPEG com DPI real): só conversão do modo de cor, giro e codificação — nada de
     /// borda/perspectiva (o vidro já é reto). Só o 1º quadro de um TIFF (o scanner grava 1 arquivo por página).
-    public static PaginaCodificada CodificarDoScanner(PaginaCapturada pagina, ModoDeCor modo, int rotacao = 0)
+    public static PaginaCodificada CodificarDoScanner(PaginaCapturada pagina, ModoDeCor modo, int rotacao = 0,
+        CompressaoDaPagina compressao = CompressaoDaPagina.Normal)
     {
         ArgumentNullException.ThrowIfNull(pagina);
         int graus = ((rotacao % 360) + 360) % 360;
@@ -60,9 +73,9 @@ public static class CodificadorDeDigitalizacao
         switch (modo)
         {
             case ModoDeCor.Colorido:
-                return Colorido(ComDpi(Converter(src, PixelFormats.Bgr24), dpi), dpi);
+                return Colorido(ComDpi(Converter(src, PixelFormats.Bgr24), dpi), dpi, compressao);
             case ModoDeCor.TonsDeCinza:
-                return Cinza(ComDpi(Converter(src, PixelFormats.Gray8), dpi), dpi);
+                return Cinza(ComDpi(Converter(src, PixelFormats.Gray8), dpi), dpi, compressao);
             default:
                 if (src.Format == PixelFormats.BlackWhite)
                 {
@@ -101,18 +114,32 @@ public static class CodificadorDeDigitalizacao
         return new PaginaCodificada(Png(src), FormatoDaImagem.Png, w, h, dpi, "P&B: PNG 1 bit");
     }
 
-    private static PaginaCodificada Cinza(BitmapSource gray8, double dpi)
+    /// Qualidade do JPEG para o modo (null = sem perdas, PNG). Valor fora do enum = Normal.
+    private static int? Qualidade(CompressaoDaPagina compressao, int normal) => compressao switch
     {
-        byte[] jpg = Jpeg(gray8, QualidadeCinza), png = Png(gray8);
+        CompressaoDaPagina.Economica => QualidadeEconomica,
+        CompressaoDaPagina.Alta => QualidadeAlta,
+        CompressaoDaPagina.SemPerdas => null,
+        _ => normal,
+    };
+
+    private static PaginaCodificada Cinza(BitmapSource gray8, double dpi, CompressaoDaPagina compressao)
+    {
+        byte[] png = Png(gray8);
+        if (Qualidade(compressao, QualidadeCinza) is not { } q)
+            return new PaginaCodificada(png, FormatoDaImagem.Png, gray8.PixelWidth, gray8.PixelHeight, dpi, $"cinza: PNG 8 bits sem perdas ({Kb(png)} KB)");
+        byte[] jpg = Jpeg(gray8, q);
         return jpg.Length <= png.Length
             ? new PaginaCodificada(jpg, FormatoDaImagem.Jpeg, gray8.PixelWidth, gray8.PixelHeight, dpi,
-                $"cinza: JPEG q{QualidadeCinza} 8 bits ({Kb(jpg)} KB; PNG daria {Kb(png)} KB)", png.Length)
+                $"cinza: JPEG q{q} 8 bits ({Kb(jpg)} KB; PNG daria {Kb(png)} KB)", png.Length)
             : new PaginaCodificada(png, FormatoDaImagem.Png, gray8.PixelWidth, gray8.PixelHeight, dpi,
-                $"cinza: PNG 8 bits ({Kb(png)} KB; JPEG q{QualidadeCinza} daria {Kb(jpg)} KB)", jpg.Length);
+                $"cinza: PNG 8 bits ({Kb(png)} KB; JPEG q{q} daria {Kb(jpg)} KB)", jpg.Length);
     }
 
-    private static PaginaCodificada Colorido(BitmapSource bgr24, double dpi) =>
-        new(Jpeg(bgr24, QualidadeCor), FormatoDaImagem.Jpeg, bgr24.PixelWidth, bgr24.PixelHeight, dpi, $"colorido: JPEG q{QualidadeCor}");
+    private static PaginaCodificada Colorido(BitmapSource bgr24, double dpi, CompressaoDaPagina compressao) =>
+        Qualidade(compressao, QualidadeCor) is { } q
+            ? new(Jpeg(bgr24, q), FormatoDaImagem.Jpeg, bgr24.PixelWidth, bgr24.PixelHeight, dpi, $"colorido: JPEG q{q}")
+            : new(Png(bgr24), FormatoDaImagem.Png, bgr24.PixelWidth, bgr24.PixelHeight, dpi, "colorido: PNG 24 bits sem perdas");
 
     private static string Kb(byte[] b) => (b.Length / 1024.0).ToString("0", System.Globalization.CultureInfo.InvariantCulture);
 

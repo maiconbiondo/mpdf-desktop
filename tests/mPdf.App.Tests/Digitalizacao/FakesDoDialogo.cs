@@ -145,6 +145,8 @@ internal sealed class ProcessamentoFake : IProcessamentoDaDigitalizacao
 {
     public bool BordaEncontrada { get; set; } = true;
     public double Dpi { get; set; } = 205;
+    /// Dpi do encaixe antes da Resolução final (0 = igual a `Dpi`).
+    public double DpiNativo { get; set; }
     public List<OpcoesDaFolha> Processamentos { get; } = [];
     public int Compactacoes, Deteccoes;
 
@@ -168,7 +170,7 @@ internal sealed class ProcessamentoFake : IProcessamentoDaDigitalizacao
         var cantos = o.CantosManuais ?? det.Cantos;
         int w = 20, h = 28;
         return new FolhaProcessada(new byte[w * h], FormatoDePixels.Cinza8, w, h, Dpi, PapelDaFolha.A4, cantos,
-            BordaEncontrada: o.CantosManuais is null && BordaEncontrada, CantosManuais: o.CantosManuais is not null, o.Modo, 0);
+            BordaEncontrada: o.CantosManuais is null && BordaEncontrada, CantosManuais: o.CantosManuais is not null, o.Modo, 0, DpiNativo);
     }
 }
 

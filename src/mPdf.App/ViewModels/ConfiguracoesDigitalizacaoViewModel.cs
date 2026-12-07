@@ -90,6 +90,12 @@ public sealed partial class ConfiguracoesDigitalizacaoViewModel : ObservableObje
 
     public const string DicaGiroSemOcr = "Sem o OCR, o Automático não gira a página. Ligue o OCR ou escolha um giro fixo.";
 
+    /// v2.21.0 "Qualidade da imagem" (as mesmas listas do diálogo e da prévia).
+    public IReadOnlyList<OpcaoDoDigitalizar<int>> ResolucoesFinais => OpcoesDeQualidade.Resolucoes;
+    public IReadOnlyList<OpcaoDoDigitalizar<RealceDaFolha>> Realces => OpcoesDeQualidade.Realces;
+    public IReadOnlyList<OpcaoDoDigitalizar<NitidezDaFolha>> Nitidezes => OpcoesDeQualidade.Nitidezes;
+    public IReadOnlyList<OpcaoDoDigitalizar<CompressaoDaPagina>> Compressoes => OpcoesDeQualidade.Compressoes;
+
     public IReadOnlyList<OpcaoDoDigitalizar<ComportamentoDoClique>> Cliques { get; } =
     [
         new(ComportamentoDoClique.UmClique, "1 clique = 1 PDF"),
@@ -118,6 +124,12 @@ public sealed partial class ConfiguracoesDigitalizacaoViewModel : ObservableObje
     [NotifyPropertyChangedFor(nameof(AvisoGiro))]
     private GiroDaPagina giro;
     [ObservableProperty] private string pasta = "";
+
+    // v2.21.0: resolução final (câmera; 0 = Original), realce, nitidez (câmera) e compressão (câmera e scanner).
+    [ObservableProperty] private int resolucaoFinal;
+    [ObservableProperty] private RealceDaFolha realce = RealceDaFolha.Normal;
+    [ObservableProperty] private NitidezDaFolha nitidez;
+    [ObservableProperty] private CompressaoDaPagina compressao = CompressaoDaPagina.Normal;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Exemplo))]
@@ -188,7 +200,10 @@ public sealed partial class ConfiguracoesDigitalizacaoViewModel : ObservableObje
         Modo, Dpi, Origem, Papel, Ocr,
         string.IsNullOrWhiteSpace(Pasta) ? "" : Pasta.Trim(),
         string.IsNullOrWhiteSpace(PadraoNome) ? ConfigRapida.PadraoNomePadrao : PadraoNome.Trim(),
-        Clique, IniciarComWindows, Atalho, Sensibilidade, Giro);
+        Clique, IniciarComWindows, Atalho, Sensibilidade, Giro)
+    {
+        Qualidade = new QualidadeDaImagem(ResolucaoFinal, Realce, Nitidez, Compressao),
+    };
 
     private void Preencher(ConfigRapida c)
     {
@@ -202,6 +217,10 @@ public sealed partial class ConfiguracoesDigitalizacaoViewModel : ObservableObje
             Papel = c.Papel;
             Ocr = c.Ocr;
             Giro = c.Giro;
+            ResolucaoFinal = c.Qualidade.Resolucao;
+            Realce = c.Qualidade.Realce;
+            Nitidez = c.Qualidade.Nitidez;
+            Compressao = c.Qualidade.Compressao;
             Pasta = c.Pasta;
             PadraoNome = c.PadraoNome;
             Clique = c.Clique;

@@ -300,6 +300,40 @@
 
                     <Border BorderBrush="{DynamicResource Cor.BordaSutil}" BorderThickness="0,1,0,0" Margin="0,16,0,14"/>
 
+                    <!-- ===== Qualidade da imagem (v2.21.0) ===== -->
+                    <TextBlock Text="Qualidade da imagem" Style="{StaticResource mPdf.Dialog.LabelForte}" Margin="0,0,0,8"/>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="150"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <TextBlock Grid.Row="0" Text="Resolução final" Style="{StaticResource RotuloCampo}" Margin="0,0,12,8"/>
+                        <ComboBox x:Name="CmbResolucaoFinalRapida" Grid.Row="0" Grid.Column="1" Style="{StaticResource ComboCampo}"
+                                  ItemsSource="{Binding ResolucoesFinais}" SelectedValue="{Binding ResolucaoFinal}" AutomationProperties.Name="Resolução final"
+                                  ToolTip="Só câmera (o scanner usa a Resolução acima). Mais dpi = arquivo maior; acima da resolução da câmera a página só é ampliada (não ganha detalhe). Original usa a resolução da câmera."/>
+                        <TextBlock Grid.Row="1" Text="Compressão" Style="{StaticResource RotuloCampo}" Margin="0,0,12,8"/>
+                        <ComboBox x:Name="CmbCompressaoRapida" Grid.Row="1" Grid.Column="1" Style="{StaticResource ComboCampo}"
+                                  ItemsSource="{Binding Compressoes}" SelectedValue="{Binding Compressao}" AutomationProperties.Name="Compressão"
+                                  ToolTip="Vale para câmera e scanner. Preto e branco é sempre PNG de 1 bit."/>
+                        <TextBlock Grid.Row="2" Text="Realce (câmera)" Style="{StaticResource RotuloCampo}" Margin="0,0,12,8"/>
+                        <ComboBox x:Name="CmbRealceRapido" Grid.Row="2" Grid.Column="1" Style="{StaticResource ComboCampo}"
+                                  ItemsSource="{Binding Realces}" SelectedValue="{Binding Realce}" AutomationProperties.Name="Realce"
+                                  ToolTip="Tira a sombra e clareia o papel. Suave preserva traços claros; Nenhum deixa a foto como veio."/>
+                        <TextBlock Grid.Row="3" Text="Nitidez (câmera)" Style="{StaticResource RotuloCampo}" Margin="0,0,12,8"/>
+                        <ComboBox x:Name="CmbNitidezRapida" Grid.Row="3" Grid.Column="1" Style="{StaticResource ComboCampo}"
+                                  ItemsSource="{Binding Nitidezes}" SelectedValue="{Binding Nitidez}" AutomationProperties.Name="Nitidez"/>
+                    </Grid>
+                    <TextBlock Style="{StaticResource Ajuda}" Margin="0,0,0,0"
+                               Text="Use &quot;Testar agora&quot; para ver o resultado e o tamanho estimado de cada página antes de salvar. Realce e nitidez não se aplicam ao preto e branco."/>
+
+                    <Border BorderBrush="{DynamicResource Cor.BordaSutil}" BorderThickness="0,1,0,0" Margin="0,16,0,14"/>
+
                     <!-- ===== Arquivo ===== -->
                     <TextBlock Text="Arquivo" Style="{StaticResource mPdf.Dialog.LabelForte}" Margin="0,0,0,8"/>
                     <Grid>

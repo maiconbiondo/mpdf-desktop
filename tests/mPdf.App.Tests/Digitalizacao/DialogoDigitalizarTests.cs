@@ -153,6 +153,36 @@ public sealed class DialogoDigitalizarTests : IDisposable
         Assert.Equal(d.ViewModel.Selecionada.CantosEmEdicao, d.Editor.Cantos); // o editor segue a página
         Assert.True(d.BtnRefazer.IsVisible);
         Assert.True(d.BtnRefazer.IsEnabled);
+        // v2.21.0: tamanho estimado da página e a seção "Qualidade da imagem" (Aplicar só aparece quando a página difere).
+        Bombear(d.ViewModel.Estimativas); // revisão I3: estimado em segundo plano, depois de a página aparecer
+        Assert.True(d.LblTamanhoPagina.IsVisible);
+        Assert.Matches(@"^≈ \d+ KB por página no PDF$", d.LblTamanhoPagina.Text);
+        // Revisão M1: o leitor de tela ouve o VALOR (o nome vem do texto), não um rótulo fixo.
+        Assert.Equal(d.LblTamanhoPagina.Text,
+            System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(d.LblTamanhoPagina).GetName());
+        Assert.False(d.BtnAplicarQualidade.IsVisible);
+        Assert.False(d.TglQualidade.IsChecked); // opções no padrão: seção recolhida
+        AbrirQualidade(d);
+        foreach (var c in new[] { d.CmbResolucaoFinal, d.CmbCompressao, d.CmbRealce, d.CmbNitidez })
+        {
+            Assert.True(c.IsVisible, c.Name);
+            Assert.False(string.IsNullOrEmpty(System.Windows.Automation.AutomationProperties.GetName(c)), c.Name);
+        }
+        d.CmbCompressao.SelectedValue = CompressaoDaPagina.SemPerdas;
+        Escoar();
+        Assert.True(d.BtnAplicarQualidade.IsVisible);
+        Assert.Equal("Aplicar à página 1", d.LblAplicarQualidade.Text);
+        d.BtnAplicarQualidade.Focus();
+        Assert.Same(d.BtnAplicarQualidade, System.Windows.Input.FocusManager.GetFocusedElement(d));
+        Bombear(d.ViewModel.AplicarQualidadeAsync());
+        Escoar();
+        Assert.False(d.BtnAplicarQualidade.IsVisible);
+        // Revisão M4: o botão some depois de aplicar, mas o foco volta ao seletor de compressão (não cai na janela).
+        Assert.Same(d.CmbCompressao, System.Windows.Input.FocusManager.GetFocusedElement(d));
+        Assert.Equal(CompressaoDaPagina.SemPerdas, d.ViewModel.Selecionada!.Qualidade.Compressao);
+        Salvar(d, $"digitalizar-qualidade-{tema.ToLowerInvariant()}");
+        d.TglQualidade.IsChecked = false; // aberta, a coluna pode rolar (o ScrollViewer existe para isso)
+        Escoar();
         ConferirLayout(d);
         Salvar(d, $"digitalizar-cantos-{tema.ToLowerInvariant()}");
     });
@@ -261,6 +291,26 @@ public sealed class DialogoDigitalizarTests : IDisposable
         Assert.Contains("só a primeira", d.LblAvisoRefazer.Text);
         ConferirLayout(d);
         Salvar(d, $"digitalizar-refazer-aviso-{tema.ToLowerInvariant()}");
+    });
+
+    // v2.21.0: qualidade lembrada diferente do padrão = a seção abre sozinha, com os valores lembrados.
+    [Fact]
+    public void QualidadeLembrada_ForaDoPadrao_AbreASecao() => Sta(() =>
+    {
+        new AppConfig(_dir).DigitalizacaoManual = new OpcoesDigitalizacaoManual(Resolucao: 300, Compressao: "Alta");
+        var m = new Montagem();
+        m.Catalogo.Dispositivos.Add(CatalogoFake.Cam());
+        var d = Criar(m, "Claro");
+        try
+        {
+            Bombear(d.ViewModel.IniciarAsync());
+            Escoar();
+            Assert.True(d.TglQualidade.IsChecked);
+            Assert.True(d.CmbResolucaoFinal.IsVisible);
+            Assert.Equal(300, d.CmbResolucaoFinal.SelectedValue);
+            Assert.Equal(CompressaoDaPagina.Alta, d.CmbCompressao.SelectedValue);
+        }
+        finally { d.Close(); }
     });
 
     [Fact] // Tarefa 6 (achado da T5): o ícone do cabeçalho é a MESMA câmera do botão da barra, não "scan".
@@ -464,6 +514,13 @@ public sealed class DialogoDigitalizarTests : IDisposable
     }
 
     /// Cabe numa área útil de 768 px: janela ≤ 752, coluna de opções sem rolar, rodapé inteiro dentro da janela.
+    /// A seção "Qualidade da imagem" é recolhível (a coluna de opções não pode rolar): abre para os testes que a usam.
+    private static void AbrirQualidade(DialogoDigitalizar d)
+    {
+        d.TglQualidade.IsChecked = true;
+        Escoar();
+    }
+
     private static void ConferirLayout(DialogoDigitalizar d)
     {
         d.UpdateLayout();

@@ -1,12 +1,14 @@
 using System.IO;
 using System.Runtime.ExceptionServices;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using mPdf.App.Services;
+using mPdf.App.Services.Digitalizacao;
 using mPdf.App.Services.DigitalizacaoRapida;
 using mPdf.App.Tests.Digitalizacao;
 using mPdf.App.ViewModels;
@@ -76,7 +78,8 @@ public sealed class ConfiguracoesDigitalizacaoDialogTests : IDisposable
             foreach (var nome in new[]
                      {
                          "CmbAparelhoRapido", "CmbModoRapido", "CmbPapelRapido", "CmbGiroRapido", "CmbResolucaoRapida", "CmbOrigemRapida",
-                         "OcrRapidoCheckBox", "PastaRapidaTextBox", "EscolherPastaButton", "PadraoNomeTextBox", "ExemploNomeText",
+                         "OcrRapidoCheckBox", "CmbResolucaoFinalRapida", "CmbCompressaoRapida", "CmbRealceRapido", "CmbNitidezRapida",
+                         "PastaRapidaTextBox", "EscolherPastaButton", "PadraoNomeTextBox", "ExemploNomeText",
                          "CmbCliqueRapido", "AtalhoTextBox", "LimparAtalhoButton", "PadraoAtalhoButton", "IniciarComWindowsCheckBox",
                          "TestarAgoraButton", "DescartarButton", "SalvarDigitalizacaoButton",
                      })
@@ -94,6 +97,19 @@ public sealed class ConfiguracoesDigitalizacaoDialogTests : IDisposable
             Assert.Equal("Automático (pelo texto — precisa do OCR)",
                 ((OpcaoDoDigitalizar<GiroDaPagina>)((ComboBox)d.FindName("CmbGiroRapido")).SelectedItem).Rotulo);
             Assert.False(((Button)d.FindName("SalvarDigitalizacaoButton")).IsEnabled);   // nada alterado
+            // v2.21.0 "Qualidade da imagem": padrões da v2.20.0 selecionados, com nome para o leitor de tela.
+            Assert.Equal("Original (a da câmera)", ((OpcaoDoDigitalizar<int>)((ComboBox)d.FindName("CmbResolucaoFinalRapida")).SelectedItem).Rotulo);
+            Assert.Equal("Normal", ((OpcaoDoDigitalizar<CompressaoDaPagina>)((ComboBox)d.FindName("CmbCompressaoRapida")).SelectedItem).Rotulo);
+            Assert.Equal("Normal", ((OpcaoDoDigitalizar<RealceDaFolha>)((ComboBox)d.FindName("CmbRealceRapido")).SelectedItem).Rotulo);
+            Assert.Equal("Nenhuma", ((OpcaoDoDigitalizar<NitidezDaFolha>)((ComboBox)d.FindName("CmbNitidezRapida")).SelectedItem).Rotulo);
+            foreach (var (nome, rotulo) in new[] { ("CmbResolucaoFinalRapida", "Resolução final"), ("CmbCompressaoRapida", "Compressão"),
+                         ("CmbRealceRapido", "Realce"), ("CmbNitidezRapida", "Nitidez") })
+                Assert.Equal(rotulo, AutomationProperties.GetName((ComboBox)d.FindName(nome)));
+            ((ComboBox)d.FindName("CmbCompressaoRapida")).SelectedValue = CompressaoDaPagina.Alta;
+            Assert.Equal(CompressaoDaPagina.Alta, vm.Digitalizacao.Compressao);
+            Assert.True(((Button)d.FindName("SalvarDigitalizacaoButton")).IsEnabled);
+            vm.Digitalizacao.Descartar();
+            Escoar();
 
             // Botões da aba inteiros dentro da janela.
             var root = (FrameworkElement)d.Content;

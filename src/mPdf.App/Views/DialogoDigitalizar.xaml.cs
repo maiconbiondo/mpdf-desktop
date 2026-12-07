@@ -60,6 +60,17 @@ public partial class DialogoDigitalizar : Window
         aparelhos.GroupDescriptions.Add(new PropertyGroupDescription(nameof(DispositivoDeDigitalizacao.Tipo)));
         CmbAparelho.ItemsSource = aparelhos;
 
+        // v2.21.0: a seção "Qualidade da imagem" abre sozinha quando as opções lembradas não são as padrão (o usuário vê
+        // que a próxima captura sai com elas); no padrão fica recolhida e a coluna de opções cabe sem rolar.
+        TglQualidade.IsChecked = vm.Qualidade != QualidadeDaImagem.Padrao;
+
+        // Revisão M4: "Aplicar à página" fica desabilitado enquanto aplica (o painel de opções inteiro fica) e some
+        // depois. Se o foco do teclado estava nele, volta ao seletor de compressão quando o painel reabilita — em vez de
+        // cair na janela e obrigar a recomeçar a navegação.
+        BtnAplicarQualidade.IsEnabledChanged += BtnAplicarQualidade_PerdeuAcesso;
+        BtnAplicarQualidade.IsVisibleChanged += BtnAplicarQualidade_PerdeuAcesso;
+        vm.PropertyChanged += Vm_PropertyChanged;
+
         vm.Pintor.BitmapTrocado += Pintor_BitmapTrocado;
         ImgPrevia.Source = vm.Pintor.Bitmap;
         vm.Concluido += Vm_Concluido;
@@ -105,6 +116,28 @@ public partial class DialogoDigitalizar : Window
         _ = _vm.TeclaEspacoAsync();
     }
 
+    private bool _devolverFocoAQualidade;
+
+    private void BtnAplicarQualidade_PerdeuAcesso(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (e.NewValue is not false) return;
+        if (BtnAplicarQualidade.IsKeyboardFocused || ReferenceEquals(FocusManager.GetFocusedElement(this), BtnAplicarQualidade))
+            _devolverFocoAQualidade = true;
+    }
+
+    private void Vm_PropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(DigitalizarViewModel.Ocupado) || _vm.Ocupado || !_devolverFocoAQualidade) return;
+        _devolverFocoAQualidade = false;
+        // Depois das ligações reabilitarem o painel (prioridade de entrada > dados).
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (BtnAplicarQualidade.IsVisible && BtnAplicarQualidade.IsEnabled) BtnAplicarQualidade.Focus();
+            else if (CmbCompressao.IsVisible) CmbCompressao.Focus();
+            else TglQualidade.Focus();
+        }, DispatcherPriority.Input);
+    }
+
     private void Vm_Concluido(object? sender, ResultadoDigitalizacao e)
     {
         _fechandoPorConclusao = true;
@@ -129,6 +162,7 @@ public partial class DialogoDigitalizar : Window
     {
         _vm.Pintor.BitmapTrocado -= Pintor_BitmapTrocado;
         _vm.Concluido -= Vm_Concluido;
+        _vm.PropertyChanged -= Vm_PropertyChanged;
         if (_dono is not null) _dono.StateChanged -= Dono_StateChanged;
     }
 

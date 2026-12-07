@@ -1096,6 +1096,272 @@ public sealed class DigitalizarViewModelTests : IDisposable
         Assert.Equal("Só texto — fotos e carimbos coloridos perdem detalhe.", vm.ModoPretoEBrancoDica);
     }
 
+    // ---------------- qualidade da imagem (v2.21.0) ----------------
+
+    [Fact]
+    public async Task Qualidade_VaiParaAProximaCaptura_EParaAMontagem_ComTamanhoEstimado()
+    {
+        var vm = await ComCamera();
+        Assert.Equal((0, RealceDaFolha.Normal, NitidezDaFolha.Nenhuma, CompressaoDaPagina.Normal), (vm.ResolucaoFinal, vm.Realce, vm.Nitidez, vm.Compressao));
+        Assert.Same(OpcoesDeQualidade.Compressoes, vm.Compressoes);
+        vm.ResolucaoFinal = 300;
+        vm.Realce = RealceDaFolha.Suave;
+        vm.Nitidez = NitidezDaFolha.Forte;
+        vm.Compressao = CompressaoDaPagina.Alta;
+        await vm.CapturarAsync();
+
+        var o = _proc.Processamentos[^1];
+        Assert.Equal((300, RealceDaFolha.Suave, NitidezDaFolha.Forte), (o.Resolucao, o.Realce, o.Nitidez));
+        var p = vm.Selecionada!;
+        Assert.Equal(vm.Qualidade, p.Qualidade);
+        var m = p.ParaMontar().Opcoes;
+        Assert.Equal((300, RealceDaFolha.Suave, NitidezDaFolha.Forte, CompressaoDaPagina.Alta), (m.Resolucao, m.Realce, m.Nitidez, m.Compressao));
+        await vm.Estimativas; // revisão I3: a estimativa roda depois de a página aparecer
+        Assert.True(p.TamanhoEstimado > 0);
+        Assert.Equal(p.TamanhoEstimado, p.ParaMontar().Pronta!.Imagem.LongLength); // a mesma página vai pronta ao PDF
+        Assert.Matches(@"^≈ \d+ KB por página no PDF$", p.TextoDoTamanho);
+        Assert.False(vm.PodeAplicarQualidade); // a página já está com a qualidade escolhida
+    }
+
+    [Fact]
+    public async Task MudarQualidade_NaoMexeNaPaginaCapturada_AteAplicar_EAplicarReprocessaMantendoORecorte()
+    {
+        var vm = await ComCamera();
+        await vm.CapturarAsync();
+        await vm.UsarImagemInteiraAsync();
+        var p = vm.Selecionada!;
+        int antes = _proc.Processamentos.Count;
+        Assert.Equal(QualidadeDaImagem.Padrao, p.Qualidade);
+
+        vm.Compressao = CompressaoDaPagina.SemPerdas;
+        vm.Realce = RealceDaFolha.Nenhum;
+        Assert.Equal(antes, _proc.Processamentos.Count);     // nada roda sozinho (o painel não perde o foco)
+        Assert.Equal(QualidadeDaImagem.Padrao, p.Qualidade);
+        Assert.True(vm.PodeAplicarQualidade);
+        Assert.True(vm.AplicarQualidadeCommand.CanExecute(null));
+        Assert.Equal("Aplicar à página 1", vm.TextoAplicarQualidade);
+
+        await vm.AplicarQualidadeCommand.ExecuteAsync(null);
+        Assert.Equal(antes + 1, _proc.Processamentos.Count);
+        var o = _proc.Processamentos[^1];
+        Assert.Equal(RealceDaFolha.Nenhum, o.Realce);
+        Assert.NotNull(o.CantosManuais);                     // o recorte escolhido continua
+        Assert.NotNull(p.CantosManuais);
+        Assert.Equal(vm.Qualidade, p.Qualidade);
+        Assert.Equal(CompressaoDaPagina.SemPerdas, p.ParaMontar().Opcoes.Compressao);
+        Assert.False(vm.PodeAplicarQualidade);
+        Assert.Equal(EstadoDoDigitalizar.Pagina, vm.Estado);
+    }
+
+    [Fact]
+    public async Task Qualidade_PaginaDoScanner_LevaACompressao_EAplicarSoRecalculaOTamanho()
+    {
+        var vm = await ComScanner(TresOrigens());
+        vm.Compressao = CompressaoDaPagina.Economica;
+        await vm.DigitalizarAsync();
+        var p = vm.Selecionada!;
+        Assert.Equal(CompressaoDaPagina.Economica, p.ParaMontar().Opcoes.Compressao);
+        vm.Compressao = CompressaoDaPagina.SemPerdas;
+        await vm.AplicarQualidadeCommand.ExecuteAsync(null);
+        Assert.Equal(CompressaoDaPagina.SemPerdas, p.ParaMontar().Opcoes.Compressao);
+        Assert.Empty(_proc.Processamentos); // scanner não passa pelo processador da câmera
+        Assert.True(vm.EhScanner);
+        Assert.Equal(OpcoesDeQualidade.DicaSoCamera, vm.DicaQualidade);
+    }
+
+    /// Codificação contada e seguraável (revisão I3): o tamanho estimado não pode atrasar a captura nem rodar à toa.
+    private sealed class ProcessamentoQueContaCodificacoes(IProcessamentoDaDigitalizacao interno) : IProcessamentoDaDigitalizacao
+    {
+        public int Codificacoes, CodificacoesDoScanner;
+        public ManualResetEventSlim Solta { get; } = new(true);
+        public PaginaCapturada Compactar(PaginaCapturada c) => interno.Compactar(c);
+        public DeteccaoDaFolha Detectar(PaginaCapturada c) => interno.Detectar(c);
+        public FolhaProcessada Processar(PaginaCapturada c, OpcoesDaFolha o) => interno.Processar(c, o);
+        public PaginaCodificada Codificar(FolhaProcessada f, CompressaoDaPagina c)
+        {
+            Solta.Wait(TimeSpan.FromSeconds(20));
+            Interlocked.Increment(ref Codificacoes);
+            return CodificadorDeDigitalizacao.Codificar(f, c);
+        }
+        public PaginaCodificada CodificarDoScanner(PaginaCapturada captura, ModoDeCor modo, CompressaoDaPagina c)
+        {
+            Solta.Wait(TimeSpan.FromSeconds(20));
+            Interlocked.Increment(ref CodificacoesDoScanner);
+            return new PaginaCodificada(new byte[100 + 1000 * (int)c], FormatoDaImagem.Png, 4, 4, 200, $"falsa {c}");
+        }
+    }
+
+    [Fact]
+    public async Task Estimativa_NaoSeguraACaptura_RodaUmaVezPorPagina_EVaiProntaAoConcluir()
+    {
+        var proc = new ProcessamentoQueContaCodificacoes(_proc);
+        _catalogo.Dispositivos.Add(CatalogoFake.Cam());
+        var vm = Criar(proc);
+        await vm.IniciarAsync();
+        proc.Solta.Reset();
+        await vm.CapturarAsync(); // volta com a codificação ainda presa
+        var p = vm.Selecionada!;
+        Assert.Equal(EstadoDoDigitalizar.Pagina, vm.Estado);
+        Assert.False(vm.Ocupado);
+        Assert.Null(p.TamanhoEstimado);
+        proc.Solta.Set();
+        await vm.Estimativas;
+        Assert.True(p.TamanhoEstimado > 0);
+        Assert.Equal(1, proc.Codificacoes);
+
+        vm.VoltarAoAparelho();
+        await vm.CapturarAsync();
+        await vm.Estimativas;
+        vm.Selecionada = p;          // voltar a uma página já estimada não codifica de novo
+        await vm.Estimativas;
+        Assert.Equal(2, proc.Codificacoes);
+
+        await vm.ConcluirAsync();
+        var montada = Assert.Single(_conc.Montagens);
+        Assert.All(montada, m => Assert.NotNull(m.Pronta));
+        Assert.Equal(2, proc.Codificacoes); // o Concluir não pediu codificação nenhuma ao diálogo
+    }
+
+    [Fact]
+    public async Task Estimativa_GiroOuRecorte_NaoLevaAPaginaProntaVelha()
+    {
+        var vm = await ComCamera();
+        await vm.CapturarAsync();
+        await vm.Estimativas;
+        var p = vm.Selecionada!;
+        Assert.NotNull(p.ParaMontar().Pronta);
+        vm.Girar(p);
+        Assert.Null(p.ParaMontar().Pronta); // a pronta é da página sem giro
+        vm.Girar(p); vm.Girar(p); vm.Girar(p);
+        Assert.NotNull(p.ParaMontar().Pronta);
+        await vm.UsarImagemInteiraAsync();
+        Assert.Null(p.ParaMontar().Pronta); // recorte novo: a velha não vale até a nova estimativa
+        await vm.Estimativas;
+        Assert.NotNull(p.ParaMontar().Pronta);
+    }
+
+    [Fact]
+    public async Task Estimativa_LoteDoScanner_SoAPaginaSelecionada_EOTamanhoFicaGuardado()
+    {
+        var proc = new ProcessamentoQueContaCodificacoes(_proc);
+        var d = CatalogoFake.Scan();
+        _catalogo.Dispositivos.Add(d);
+        _catalogo.Fabricas[d.Id] = () => new ScannerRoteirizado(d) { Capacidades = TresOrigens() };
+        var vm = Criar(proc);
+        await vm.IniciarAsync();
+        vm.Origem = OrigemDoScanner.Alimentador;
+        await vm.DigitalizarAsync();
+        await vm.Estimativas;
+        Assert.Equal(3, vm.Paginas.Count);
+        Assert.Equal(1, proc.CodificacoesDoScanner); // só a selecionada (a última)
+        Assert.NotNull(vm.Paginas[2].TamanhoEstimado);
+        Assert.Null(vm.Paginas[0].TamanhoEstimado);
+        vm.Selecionada = vm.Paginas[0];
+        await vm.Estimativas;
+        Assert.Equal(2, proc.CodificacoesDoScanner);
+        Assert.Equal(1100, vm.Paginas[0].TamanhoEstimado); // Normal
+        vm.Selecionada = vm.Paginas[2];
+        await vm.Estimativas;
+        Assert.Equal(2, proc.CodificacoesDoScanner);
+
+        // Aplicar outra compressão e voltar: o tamanho de cada compressão fica guardado na página.
+        vm.Compressao = CompressaoDaPagina.SemPerdas;
+        await vm.AplicarQualidadeCommand.ExecuteAsync(null);
+        await vm.Estimativas;
+        Assert.Equal(3, proc.CodificacoesDoScanner);
+        Assert.Equal(3100, vm.Paginas[2].TamanhoEstimado);
+        vm.Compressao = CompressaoDaPagina.Normal;
+        await vm.AplicarQualidadeCommand.ExecuteAsync(null);
+        await vm.Estimativas;
+        Assert.Equal(3, proc.CodificacoesDoScanner);
+        Assert.Equal(1100, vm.Paginas[2].TamanhoEstimado);
+    }
+
+    /// Revisão I2: ampliada pela Resolução final, a página mostra o dpi da câmera e o final, e o aviso de OCR segue o da
+    /// câmera.
+    [Fact]
+    public async Task ResolucaoFinal_PainelMostraODpiDaCameraEOFinal_EAvisoDeOcrSegueOdaCamera()
+    {
+        _proc.Dpi = 300;
+        _proc.DpiNativo = 74;
+        var vm = await ComCamera();
+        vm.ResolucaoFinal = 300;
+        await vm.CapturarAsync();
+        Assert.Equal("≈74 dpi da câmera → 300 dpi no PDF", vm.ResolucaoDaCamera);
+        Assert.Equal("Resolução baixa (≈74 dpi da câmera) — o OCR pode falhar", vm.Selecionada!.AvisoResolucao);
+        _proc.DpiNativo = 0;
+        vm.VoltarAoAparelho();
+        await vm.CapturarAsync();
+        Assert.Equal("≈300 dpi na última captura", vm.ResolucaoDaCamera);
+        Assert.Null(vm.Selecionada!.AvisoResolucao);
+    }
+
+    /// Revisão M2: "Aplicar à página" só aparece quando algo mudaria NESTA página.
+    [Fact]
+    public async Task AplicarQualidade_SoQuandoMudariaAPagina()
+    {
+        var vm = await ComCamera();
+        vm.Modo = ModoDeCor.PretoEBranco;
+        await vm.CapturarAsync();
+        vm.Realce = RealceDaFolha.Forte;      // P&B ignora realce, nitidez e compressão
+        vm.Nitidez = NitidezDaFolha.Forte;
+        vm.Compressao = CompressaoDaPagina.SemPerdas;
+        Assert.False(vm.PodeAplicarQualidade);
+        Assert.False(vm.AplicarQualidadeCommand.CanExecute(null));
+        vm.ResolucaoFinal = 300;
+        Assert.True(vm.PodeAplicarQualidade);
+        Assert.True(vm.QualidadeDifereDaPagina);
+    }
+
+    [Fact]
+    public async Task AplicarQualidade_PaginaDoScanner_SoACompressaoConta()
+    {
+        var scan = await ComScanner(TresOrigens());
+        await scan.DigitalizarAsync();
+        scan.ResolucaoFinal = 300;            // scanner: só a compressão vale
+        scan.Realce = RealceDaFolha.Nenhum;
+        scan.Nitidez = NitidezDaFolha.Suave;
+        Assert.False(scan.PodeAplicarQualidade);
+        scan.Compressao = CompressaoDaPagina.Alta;
+        Assert.True(scan.PodeAplicarQualidade);
+    }
+
+    /// Revisão M3: o recorte arrastado e ainda não aplicado vai junto no "Aplicar à página" (não some sem aviso).
+    [Fact]
+    public async Task AplicarQualidade_LevaORecortePendente()
+    {
+        var vm = await ComCamera();
+        await vm.CapturarAsync();
+        var p = vm.Selecionada!;
+        IReadOnlyList<PontoDaFolha> arrastados = [new(5, 4), new(35, 4), new(35, 26), new(5, 26)];
+        p.CantosEmEdicao = arrastados;
+        Assert.True(p.RecorteAlterado);
+        vm.Compressao = CompressaoDaPagina.Alta;
+        await vm.AplicarQualidadeCommand.ExecuteAsync(null);
+        Assert.Equal(arrastados, _proc.Processamentos[^1].CantosManuais);
+        Assert.Equal(arrastados, p.CantosManuais);
+        Assert.False(p.RecorteAlterado);
+    }
+
+    [Fact]
+    public async Task Qualidade_GravadaAoFechar_LidaNaProximaVez_EValorInvalidoViraPadrao()
+    {
+        var vm = await ComCamera();
+        vm.ResolucaoFinal = 600;
+        vm.Realce = RealceDaFolha.Forte;
+        vm.Nitidez = NitidezDaFolha.Suave;
+        vm.Compressao = CompressaoDaPagina.Economica;
+        await vm.EncerrarAsync();
+        var o = Config.DigitalizacaoManual;
+        Assert.Equal(((int?)600, "Forte", "Suave", "Economica"), (o.Resolucao, o.Realce, o.Nitidez, o.Compressao));
+
+        var vm2 = Criar();
+        Assert.Equal(new QualidadeDaImagem(600, RealceDaFolha.Forte, NitidezDaFolha.Suave, CompressaoDaPagina.Economica), vm2.Qualidade);
+
+        Config.DigitalizacaoManual = new OpcoesDigitalizacaoManual(Resolucao: 123, Realce: "Neon", Nitidez: "", Compressao: "9");
+        Assert.Equal(QualidadeDaImagem.Padrao, Criar().Qualidade);
+    }
+
     // ---------------- descartar ----------------
 
     [Fact]

@@ -570,4 +570,35 @@ public class AppConfigTests : IDisposable
         new AppConfig(_dir).DigitalizacaoRapida = o with { Giro = "MeiaVolta" };
         Assert.Equal(o with { Giro = "MeiaVolta" }, new AppConfig(_dir).DigitalizacaoRapida);
     }
+    // v2.21.0 (Qualidade da imagem): Resolucao/Realce/Nitidez/Compressao no FIM dos dois blocos, null = padrão. Um
+    // config.json da v2.20.0 (sem os campos) carrega com eles nulos e sem mexer em mais nada (a pasta!).
+    [Fact]
+    public void Qualidade_ConfigDaV2_20_SemOsCampos_FicaNula_EAPastaNaoMuda()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(Path.Combine(_dir, "config.json"), """
+            {"DigitalizacaoManual":{"Modo":"Colorido","Dpi":300,"Ocr":false},
+            "DigitalizacaoRapida":{"Pasta":"D:\\Scans","Giro":"Direita","Ocr":false}}
+            """);
+        var c = new AppConfig(_dir);
+        var m = c.DigitalizacaoManual;
+        Assert.Equal(new OpcoesDigitalizacaoManual(Modo: "Colorido", Dpi: 300, Ocr: false), m);
+        Assert.Null(m.Resolucao); Assert.Null(m.Realce); Assert.Null(m.Nitidez); Assert.Null(m.Compressao);
+        var r = c.DigitalizacaoRapida;
+        Assert.Equal(@"D:\Scans", r.Pasta);
+        Assert.Equal("Direita", r.Giro);
+        Assert.False(r.Ocr);
+        Assert.Null(r.Resolucao); Assert.Null(r.Realce); Assert.Null(r.Nitidez); Assert.Null(r.Compressao);
+    }
+
+    [Fact]
+    public void Qualidade_IdaEVolta_NosDoisBlocos_SemMisturar()
+    {
+        var c1 = new AppConfig(_dir);
+        c1.DigitalizacaoManual = new OpcoesDigitalizacaoManual(Modo: "Colorido", Resolucao: 300, Realce: "Suave", Nitidez: "Forte", Compressao: "Alta");
+        c1.DigitalizacaoRapida = new OpcoesDigitalizacaoRapida(Pasta: @"E:\X", Resolucao: 600, Realce: "Nenhum", Nitidez: "Suave", Compressao: "SemPerdas");
+        var c2 = new AppConfig(_dir);
+        Assert.Equal(new OpcoesDigitalizacaoManual(Modo: "Colorido", Resolucao: 300, Realce: "Suave", Nitidez: "Forte", Compressao: "Alta"), c2.DigitalizacaoManual);
+        Assert.Equal(new OpcoesDigitalizacaoRapida(Pasta: @"E:\X", Resolucao: 600, Realce: "Nenhum", Nitidez: "Suave", Compressao: "SemPerdas"), c2.DigitalizacaoRapida);
+    }
 }

@@ -49,12 +49,14 @@ public sealed partial class PaginaDigitalizada : ObservableObject
 {
     private BitmapSource? _resultadoBase; // sem giro; `Resultado` = base girada
 
-    internal PaginaDigitalizada(PaginaCapturada captura, ModoDeCor modo, PapelDaFolha? papel, BitmapSource? original)
+    internal PaginaDigitalizada(PaginaCapturada captura, ModoDeCor modo, PapelDaFolha? papel, BitmapSource? original,
+        QualidadeDaImagem? qualidade = null)
     {
         Captura = captura;
         Modo = modo;
         Papel = papel;
         Original = original;
+        Qualidade = qualidade ?? QualidadeDaImagem.Padrao;
     }
 
     public PaginaCapturada Captura { get; }
@@ -73,8 +75,70 @@ public sealed partial class PaginaDigitalizada : ObservableObject
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(RecorteAlterado))] private IReadOnlyList<PontoDaFolha> cantos = [];
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(RecorteAlterado))] private IReadOnlyList<PontoDaFolha> cantosEmEdicao = [];
     [ObservableProperty] private double dpi;
+    /// v2.21.0 (revisão I2): dpi do encaixe ANTES da Resolução final — o detalhe que a câmera entregou.
+    [ObservableProperty] private double dpiNativo;
     [ObservableProperty] private string? avisoBorda;
     [ObservableProperty] private string? avisoResolucao;
+
+    /// v2.21.0: qualidade da imagem com que a página foi tratada (a das opções no momento da captura, ou a aplicada
+    /// depois com "Aplicar à página").
+    [ObservableProperty] private QualidadeDaImagem qualidade = QualidadeDaImagem.Padrao;
+
+    /// v2.21.0: bytes da página codificada como vai para o PDF (null = não foi possível estimar).
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(TextoDoTamanho))]
+    private long? tamanhoEstimado;
+
+    /// "≈ 450 KB por página no PDF".
+    public string? TextoDoTamanho => TamanhoEstimado is > 0 and var t ? $"{QualidadeDaImagem.TextoDoTamanho(t)} por página no PDF" : null;
+
+    /// A Resolução final mudou o dpi da foto (o painel mostra os dois).
+    public bool Reamostrada => DpiNativo > 0 && Math.Abs(DpiNativo - Dpi) >= 0.5;
+
+    // ---- estimativa do tamanho (revisão I3) ----
+    // A página é codificada UMA vez, em segundo plano, depois de aparecer (câmera: a folha acabada de tratar; scanner: só
+    // a selecionada, sob demanda). A codificada (sem giro) vai PRONTA ao Concluir enquanto nada mudar. `VersaoDoTamanho`
+    // muda a cada tratamento/qualidade nova: um resultado de versão velha é descartado.
+
+    /// Página pronta maior que isto não fica guardada (só o tamanho): PNG sem perdas a 600 dpi passa de dezenas de MB.
+    internal const int LimiteDaPronta = 8 * 1024 * 1024;
+
+    private PaginaCodificada? _pronta;
+    private readonly Dictionary<CompressaoDaPagina, long> _tamanhosDoScanner = [];
+    private int _versaoDoTamanho, _versaoPedida = -1;
+
+    internal int VersaoDoTamanho => Volatile.Read(ref _versaoDoTamanho);
+
+    /// Marca o pedido de estimativa da versão atual; false = já pedida (ou já estimada).
+    internal bool PedirEstimativa()
+    {
+        if (TamanhoEstimado is not null || _versaoPedida == _versaoDoTamanho) return false;
+        _versaoPedida = _versaoDoTamanho;
+        return true;
+    }
+
+    internal void DesistirDaEstimativa(int versao)
+    {
+        if (_versaoPedida == versao) _versaoPedida = -1;
+    }
+
+    internal void GuardarEstimativa(int versao, PaginaCodificada codificada, CompressaoDaPagina compressao)
+    {
+        if (versao != _versaoDoTamanho) return;
+        long bytes = codificada.Imagem.LongLength;
+        TamanhoEstimado = bytes;
+        _pronta = codificada.Imagem.Length <= LimiteDaPronta ? codificada : null;
+        if (!EhDaCamera) _tamanhosDoScanner[compressao] = bytes;
+    }
+
+    /// Tratamento ou qualidade nova: a estimativa e a página pronta antigas não valem mais. Scanner: o tamanho já
+    /// medido para esta compressão volta na hora (sem codificar de novo).
+    internal void InvalidarTamanho()
+    {
+        Interlocked.Increment(ref _versaoDoTamanho);
+        _pronta = null;
+        TamanhoEstimado = !EhDaCamera && _tamanhosDoScanner.TryGetValue(Qualidade.Compressao, out var t) ? t : null;
+    }
 
     /// Cantos escolhidos pelo usuário (Aplicar recorte / Usar imagem inteira); null = detecção automática.
     public IReadOnlyList<PontoDaFolha>? CantosManuais { get; private set; }
@@ -87,26 +151,37 @@ public sealed partial class PaginaDigitalizada : ObservableObject
     public string NomeAcessivel => $"Página {Numero}";
 
     /// Página girada à mão (`Rotacao` ≠ 0) não passa pela orientação automática (revisão M5: o usuário já a conferiu).
+    /// A página pronta (codificada sem giro) só vai junto sem giro do usuário.
     public PaginaParaMontar ParaMontar() =>
-        new(Captura, new OpcoesDaFolha(Modo, Rotacao, CantosManuais, Papel), OrientacaoAutomatica: Rotacao == 0);
+        new(Captura, Qualidade.Aplicar(new OpcoesDaFolha(Modo, Rotacao, CantosManuais, Papel)), OrientacaoAutomatica: Rotacao == 0,
+            Pronta: Rotacao == 0 ? _pronta : null);
 
-    internal void Aplicar(FolhaProcessada folha, BitmapSource? resultadoBase, IReadOnlyList<PontoDaFolha>? manuais)
+    internal void Aplicar(FolhaProcessada folha, BitmapSource? resultadoBase, IReadOnlyList<PontoDaFolha>? manuais,
+        QualidadeDaImagem? qualidade = null)
     {
         CantosManuais = manuais;
+        if (qualidade is not null) Qualidade = qualidade;
+        InvalidarTamanho();
         Cantos = folha.Cantos;
         CantosEmEdicao = folha.Cantos;
         Dpi = folha.Dpi;
+        DpiNativo = folha.DpiNativo > 0 ? folha.DpiNativo : folha.Dpi;
         AvisoBorda = folha.BordaNaoEncontrada
             ? "Borda da folha não encontrada — ajuste os cantos ou use a imagem inteira"
             : null;
-        AvisoResolucao = folha.ResolucaoBaixaParaOcr ? $"Resolução baixa (≈{folha.Dpi:0} dpi) — o OCR pode falhar" : null;
+        // Revisão I2: pelo detalhe real (ampliar não cria detalhe) — "da câmera" quando é o dpi da foto que limita.
+        AvisoResolucao = folha.ResolucaoBaixaParaOcr
+            ? $"Resolução baixa (≈{folha.DpiEfetivo:0} dpi{(folha.DpiNativo > 0 && folha.DpiNativo < folha.Dpi - 0.5 ? " da câmera" : "")}) — o OCR pode falhar"
+            : null;
         _resultadoBase = resultadoBase;
         Resultado = ImagensDaDigitalizacao.Girar(_resultadoBase, Rotacao);
     }
 
     internal void AplicarDoScanner(BitmapSource? resultadoBase)
     {
+        InvalidarTamanho();
         Dpi = Captura.DpiX;
+        DpiNativo = Captura.DpiX;
         _resultadoBase = resultadoBase;
         Resultado = ImagensDaDigitalizacao.Girar(_resultadoBase, Rotacao);
     }
@@ -232,8 +307,8 @@ public sealed partial class DigitalizarViewModel : ObservableObject
 
     [ObservableProperty] private EstadoDoDigitalizar estado = EstadoDoDigitalizar.Ocupado;
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(PodeConcluir), nameof(PodeRefazer))]
-    [NotifyCanExecuteChangedFor(nameof(RefazerCommand))]
+    [NotifyPropertyChangedFor(nameof(PodeConcluir), nameof(PodeRefazer), nameof(PodeAplicarQualidade))]
+    [NotifyCanExecuteChangedFor(nameof(RefazerCommand), nameof(AplicarQualidadeCommand))]
     private bool ocupado;
     [ObservableProperty] private bool podeCancelarOperacao;
     [ObservableProperty] private string? textoDoProgresso = "Procurando câmeras e scanners…";
@@ -242,13 +317,13 @@ public sealed partial class DigitalizarViewModel : ObservableObject
     [ObservableProperty] private string resolucaoDaCamera = "Calculada a cada captura (depende da altura da câmera)";
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(EhCamera), nameof(EhScanner), nameof(TextoInativo), nameof(TextoVoltar), nameof(TemAparelho), nameof(PodeRefazer), nameof(TextoRefazendo))]
+    [NotifyPropertyChangedFor(nameof(EhCamera), nameof(EhScanner), nameof(TextoInativo), nameof(TextoVoltar), nameof(TemAparelho), nameof(PodeRefazer), nameof(TextoRefazendo), nameof(DicaQualidade))]
     [NotifyCanExecuteChangedFor(nameof(RefazerCommand))]
     private DispositivoDeDigitalizacao? dispositivoSelecionado;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(PodeRefazer))]
-    [NotifyCanExecuteChangedFor(nameof(RefazerCommand))]
+    [NotifyPropertyChangedFor(nameof(PodeRefazer), nameof(PodeAplicarQualidade), nameof(TextoAplicarQualidade))]
+    [NotifyCanExecuteChangedFor(nameof(RefazerCommand), nameof(AplicarQualidadeCommand))]
     private PaginaDigitalizada? selecionada;
 
     /// "Refazendo a página N" (revisões I1/I2): o painel do aparelho (prévia ao vivo / Digitalizar) está aberto para
@@ -262,10 +337,55 @@ public sealed partial class DigitalizarViewModel : ObservableObject
     [ObservableProperty] private string? avisoDoRefazer;
 
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(TextoRefazendo))] private OrigemDoScanner origem = OrigemDoScanner.Vidro;
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ModoPretoEBrancoDica))] private ModoDeCor modo = ModoDeCor.TonsDeCinza;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ModoPretoEBrancoDica), nameof(DicaQualidade))] private ModoDeCor modo = ModoDeCor.TonsDeCinza;
     [ObservableProperty] private int dpi = 200;
     [ObservableProperty] private PapelEscolhido papel = PapelEscolhido.Automatico;
     [ObservableProperty] private bool ocr = true;
+
+    // v2.21.0 "Qualidade da imagem": valem para as PRÓXIMAS capturas; a página selecionada só muda com "Aplicar à
+    // página" (reprocessar a cada troca desabilitaria o painel de opções e o foco do teclado cairia do combo).
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(Qualidade), nameof(PodeAplicarQualidade))] [NotifyCanExecuteChangedFor(nameof(AplicarQualidadeCommand))]
+    private int resolucaoFinal;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(Qualidade), nameof(PodeAplicarQualidade))] [NotifyCanExecuteChangedFor(nameof(AplicarQualidadeCommand))]
+    private RealceDaFolha realce = RealceDaFolha.Normal;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(Qualidade), nameof(PodeAplicarQualidade))] [NotifyCanExecuteChangedFor(nameof(AplicarQualidadeCommand))]
+    private NitidezDaFolha nitidez;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(Qualidade), nameof(PodeAplicarQualidade))] [NotifyCanExecuteChangedFor(nameof(AplicarQualidadeCommand))]
+    private CompressaoDaPagina compressao = CompressaoDaPagina.Normal;
+
+    public IReadOnlyList<OpcaoDoDigitalizar<int>> ResolucoesFinais => OpcoesDeQualidade.Resolucoes;
+    public IReadOnlyList<OpcaoDoDigitalizar<RealceDaFolha>> Realces => OpcoesDeQualidade.Realces;
+    public IReadOnlyList<OpcaoDoDigitalizar<NitidezDaFolha>> Nitidezes => OpcoesDeQualidade.Nitidezes;
+    public IReadOnlyList<OpcaoDoDigitalizar<CompressaoDaPagina>> Compressoes => OpcoesDeQualidade.Compressoes;
+
+    public QualidadeDaImagem Qualidade => new(ResolucaoFinal, Realce, Nitidez, Compressao);
+
+    /// Há página selecionada que MUDARIA com a qualidade das opções (revisão M2: só os campos que valem para ela).
+    public bool PodeAplicarQualidade => !Ocupado && QualidadeDifereDaPagina;
+
+    /// Visibilidade do botão (não some enquanto ocupado — revisão M4: o foco do teclado não cai).
+    public bool QualidadeDifereDaPagina => Selecionada is { } p && QueVale(p.Qualidade, p) != QueVale(Qualidade, p);
+
+    /// Os campos da qualidade que mudam ESTA página: scanner só a compressão; P&B ignora realce, nitidez e compressão
+    /// (o limiar tem tratamento próprio e a saída é sempre PNG de 1 bit).
+    private static QualidadeDaImagem QueVale(QualidadeDaImagem q, PaginaDigitalizada p)
+    {
+        bool pb = p.Modo == ModoDeCor.PretoEBranco;
+        if (!p.EhDaCamera) return pb ? QualidadeDaImagem.Padrao : QualidadeDaImagem.Padrao with { Compressao = q.Compressao };
+        return pb ? QualidadeDaImagem.Padrao with { Resolucao = q.Resolucao } : q;
+    }
+
+    protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        if (e.PropertyName == nameof(PodeAplicarQualidade)) base.OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(QualidadeDifereDaPagina)));
+    }
+
+    public string TextoAplicarQualidade => Selecionada is { } p ? $"Aplicar à página {p.Numero}" : "Aplicar à página";
+
+    /// Scanner: só a compressão vale (o resto é da câmera); preto e branco: realce/nitidez não se aplicam.
+    public string? DicaQualidade => EhScanner ? OpcoesDeQualidade.DicaSoCamera
+        : Modo == ModoDeCor.PretoEBranco ? OpcoesDeQualidade.DicaPretoEBranco : null;
 
     public bool SemDispositivos => Dispositivos.Count == 0;
     public bool EhCamera => DispositivoSelecionado?.Tipo == TipoDeFonte.Camera;
@@ -313,6 +433,7 @@ public sealed partial class DigitalizarViewModel : ObservableObject
     partial void OnSelecionadaChanged(PaginaDigitalizada? value)
     {
         OnPropertyChanged(nameof(TextoDaFaixa));
+        EstimarDoScannerSeFaltar(value);
         AvisoDoRefazer = null;
         if (!_selecionandoInterno && value is not null && !Ocupado) Estado = EstadoDoDigitalizar.Pagina;
     }
@@ -554,6 +675,11 @@ public sealed partial class DigitalizarViewModel : ObservableObject
             Dpi = ResolucoesPadrao.Contains(o.Dpi) ? o.Dpi : DpiPadrao(Modo);
             Papel = Enum.TryParse<PapelEscolhido>(o.Papel, out var p) && Enum.IsDefined(p) ? p : PapelEscolhido.Automatico;
             Ocr = o.Ocr;
+            var q = QualidadeDaImagem.De(o.Resolucao, o.Realce, o.Nitidez, o.Compressao);
+            ResolucaoFinal = q.Resolucao;
+            Realce = q.Realce;
+            Nitidez = q.Nitidez;
+            Compressao = q.Compressao;
             _origemSalva = Enum.TryParse<OrigemDoScanner>(o.Origem, out var org) && Enum.IsDefined(org) ? org : null;
         }
         finally { _carregando = false; }
@@ -563,13 +689,15 @@ public sealed partial class DigitalizarViewModel : ObservableObject
     {
         try
         {
+            var q = Qualidade.ParaTexto();
             _config.DigitalizacaoManual = new OpcoesDigitalizacaoManual(
                 DispositivoSelecionado?.Id ?? _dispositivoSalvo,
                 (EhScanner ? Origem : _origemSalva ?? Origem).ToString(),
                 Modo.ToString(),
                 Dpi,
                 Papel == PapelEscolhido.Automatico ? null : Papel.ToString(),
-                Ocr);
+                Ocr,
+                q.Resolucao, q.Realce, q.Nitidez, q.Compressao);
         }
         catch (Exception ex) { _registrarFalha(ex); } // sem disco para a config: o diálogo fecha mesmo assim
     }
@@ -684,6 +812,7 @@ public sealed partial class DigitalizarViewModel : ObservableObject
         if (Ocupado || FonteAberta is not ICameraDeDocumentos cam) return;
         var modo = Modo;
         var papel = PapelPreferido;
+        var qualidade = Qualidade;
         var cts = IniciarOperacao("Capturando a foto…");
         PaginaCapturada foto;
         try
@@ -708,13 +837,17 @@ public sealed partial class DigitalizarViewModel : ObservableObject
         try
         {
             TextoDoProgresso = "Tratando a imagem…";
-            var pagina = await Task.Run(() => CriarPaginaDaCamera(foto, modo, papel), cts.Token);
+            var (pagina, folha) = await Task.Run(() => CriarPaginaDaCamera(foto, modo, papel, qualidade), cts.Token);
             cts.Token.ThrowIfCancellationRequested();
             TerminarOperacao(cts);
             if (substituir is not null) Substituir(substituir, pagina);
             else Adicionar([pagina]);
+            EstimarDaCamera(pagina, folha);
             PaginaRefazendo = null;
-            ResolucaoDaCamera = $"≈{pagina.Dpi:0} dpi na última captura";
+            // Revisão I2: ampliada/reduzida pela Resolução final, o painel diz os dois (o da câmera é o detalhe real).
+            ResolucaoDaCamera = pagina.Reamostrada
+                ? $"≈{pagina.DpiNativo:0} dpi da câmera → {pagina.Dpi:0} dpi no PDF"
+                : $"≈{pagina.Dpi:0} dpi na última captura";
             Estado = EstadoDoDigitalizar.Pagina;
         }
         catch (Exception ex) when (TradutorDeErrosDeDigitalizacao.EhCancelamento(ex))
@@ -729,13 +862,71 @@ public sealed partial class DigitalizarViewModel : ObservableObject
         }
     }
 
-    private PaginaDigitalizada CriarPaginaDaCamera(PaginaCapturada foto, ModoDeCor modo, PapelDaFolha? papel)
+    private (PaginaDigitalizada Pagina, FolhaProcessada Folha) CriarPaginaDaCamera(PaginaCapturada foto, ModoDeCor modo,
+        PapelDaFolha? papel, QualidadeDaImagem qualidade)
     {
         var guardada = _proc.Compactar(foto);
-        var folha = _proc.Processar(guardada, new OpcoesDaFolha(modo, 0, null, papel));
-        var pagina = new PaginaDigitalizada(guardada, modo, papel, ImagensDaDigitalizacao.DaCaptura(guardada));
-        pagina.Aplicar(folha, ImagensDaDigitalizacao.DaFolha(folha), null);
-        return pagina;
+        var folha = _proc.Processar(guardada, qualidade.Aplicar(new OpcoesDaFolha(modo, 0, null, papel)));
+        var pagina = new PaginaDigitalizada(guardada, modo, papel, ImagensDaDigitalizacao.DaCaptura(guardada), qualidade);
+        pagina.Aplicar(folha, ImagensDaDigitalizacao.DaFolha(folha), null, qualidade);
+        return (pagina, folha);
+    }
+
+    // ---------------------------------------------------------------- tamanho estimado (revisão I3)
+
+    private Task _estimativas = Task.CompletedTask;
+    private CancellationTokenSource _cancelarEstimativas = new();
+
+    /// As estimativas pendentes (uma de cada vez, em fila, fora da UI). Testes esperam por ela.
+    public Task Estimativas => _estimativas;
+
+    /// Câmera: codifica a folha acabada de tratar DEPOIS de a página aparecer (a captura não espera por isso).
+    private void EstimarDaCamera(PaginaDigitalizada p, FolhaProcessada folha)
+    {
+        var compressao = p.Qualidade.Compressao;
+        EstimarDepois(p, () => _proc.Codificar(folha, compressao), compressao);
+    }
+
+    /// Scanner: só a página selecionada, sob demanda (um lote de 50 folhas não codifica 50 páginas só para o rótulo).
+    private void EstimarDoScannerSeFaltar(PaginaDigitalizada? p)
+    {
+        if (p is not { EhDaCamera: false }) return;
+        var (captura, modo, compressao) = (p.Captura, p.Modo, p.Qualidade.Compressao);
+        EstimarDepois(p, () => _proc.CodificarDoScanner(captura, modo, compressao), compressao);
+    }
+
+    private void EstimarDepois(PaginaDigitalizada p, Func<PaginaCodificada> codificar, CompressaoDaPagina compressao)
+    {
+        if (!p.PedirEstimativa()) return;
+        int versao = p.VersaoDoTamanho;
+        var ct = _cancelarEstimativas.Token;
+        _estimativas = _estimativas.ContinueWith(_ =>
+        {
+            if (ct.IsCancellationRequested || p.VersaoDoTamanho != versao)
+            {
+                _naUi(() => p.DesistirDaEstimativa(versao));
+                return;
+            }
+            PaginaCodificada codificada;
+            try { codificada = codificar(); }
+            catch (Exception ex)
+            {
+                _registrarFalha(ex); // sem estimativa; a página segue normal (o Concluir codifica)
+                return;
+            }
+            _naUi(() =>
+            {
+                if (ct.IsCancellationRequested) p.DesistirDaEstimativa(versao);
+                else p.GuardarEstimativa(versao, codificada, compressao);
+            });
+        }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+    }
+
+    /// O Concluir não disputa a CPU com estimativas (as que ainda não começaram são descartadas).
+    private void CancelarEstimativas()
+    {
+        _cancelarEstimativas.Cancel();
+        _cancelarEstimativas = new CancellationTokenSource();
     }
 
     /// Scanner pronto: digitaliza (no modo "Refazendo", a folha lida SUBSTITUI a página).
@@ -776,12 +967,13 @@ public sealed partial class DigitalizarViewModel : ObservableObject
         {
             TextoDoProgresso = "Preparando as páginas…";
             var modo = opcoes.Modo;
+            var qualidade = Qualidade;
             // Refazendo: só a 1ª folha (driver que ignora o limite de 1 página ainda pode devolver várias — avisado).
             var usadas = substituir is null ? capturas : capturas.Take(1).ToList();
             var paginas = await Task.Run(() => usadas.Select(c =>
             {
-                var p = new PaginaDigitalizada(c, modo, null, null);
-                p.AplicarDoScanner(ImagensDaDigitalizacao.DaCaptura(c));
+                var p = new PaginaDigitalizada(c, modo, null, null, qualidade);
+                p.AplicarDoScanner(ImagensDaDigitalizacao.DaCaptura(c)); // o tamanho estimado vem depois, da selecionada
                 return p;
             }).ToList(), cts.Token);
             TerminarOperacao(cts);
@@ -855,7 +1047,8 @@ public sealed partial class DigitalizarViewModel : ObservableObject
         var cts = IniciarOperacao("Aplicando o recorte…", processamento: true);
         try
         {
-            var opcoes = new OpcoesDaFolha(p.Modo, 0, cantos, p.Papel);
+            var qualidade = p.Qualidade;
+            var opcoes = qualidade.Aplicar(new OpcoesDaFolha(p.Modo, 0, cantos, p.Papel));
             var (folha, imagem) = await Task.Run(() =>
             {
                 var f = _proc.Processar(p.Captura, opcoes);
@@ -863,7 +1056,8 @@ public sealed partial class DigitalizarViewModel : ObservableObject
             }, cts.Token);
             cts.Token.ThrowIfCancellationRequested();
             TerminarOperacao(cts);
-            p.Aplicar(folha, imagem, cantos);
+            p.Aplicar(folha, imagem, cantos, qualidade);
+            EstimarDaCamera(p, folha);
             Estado = EstadoDoDigitalizar.Pagina;
         }
         catch (Exception ex) when (TradutorDeErrosDeDigitalizacao.EhCancelamento(ex))
@@ -875,6 +1069,54 @@ public sealed partial class DigitalizarViewModel : ObservableObject
         {
             TerminarOperacao(cts);
             MostrarErroDeProcessamento(ex, "Não foi possível aplicar o recorte. Confira se os 4 cantos formam a folha.");
+        }
+    }
+
+    /// v2.21.0 "Aplicar à página N": trata a página selecionada de novo com a qualidade das opções (câmera: o mesmo
+    /// recorte, reprocessado; scanner: só a compressão muda — recalcula o tamanho estimado).
+    [RelayCommand(CanExecute = nameof(PodeAplicarQualidade))]
+    public async Task AplicarQualidadeAsync()
+    {
+        if (!PodeAplicarQualidade || Selecionada is not { } p) return;
+        var qualidade = Qualidade;
+        var cts = IniciarOperacao("Aplicando a qualidade da imagem…", processamento: true);
+        try
+        {
+            if (p.EhDaCamera)
+            {
+                // Revisão M3: o recorte arrastado e ainda não aplicado vai junto (não some sem aviso).
+                var manuais = p.RecorteAlterado ? p.CantosEmEdicao : p.CantosManuais;
+                var opcoes = qualidade.Aplicar(new OpcoesDaFolha(p.Modo, 0, manuais, p.Papel));
+                var (folha, imagem) = await Task.Run(() =>
+                {
+                    var f = _proc.Processar(p.Captura, opcoes);
+                    return (f, ImagensDaDigitalizacao.DaFolha(f));
+                }, cts.Token);
+                cts.Token.ThrowIfCancellationRequested();
+                TerminarOperacao(cts);
+                p.Aplicar(folha, imagem, manuais, qualidade);
+                EstimarDaCamera(p, folha);
+            }
+            else
+            {
+                TerminarOperacao(cts);
+                p.Qualidade = qualidade;
+                p.InvalidarTamanho(); // tamanho já medido desta compressão volta na hora; senão estima em segundo plano
+                EstimarDoScannerSeFaltar(p);
+            }
+            Estado = EstadoDoDigitalizar.Pagina;
+            OnPropertyChanged(nameof(PodeAplicarQualidade));
+            AplicarQualidadeCommand.NotifyCanExecuteChanged();
+        }
+        catch (Exception ex) when (TradutorDeErrosDeDigitalizacao.EhCancelamento(ex))
+        {
+            TerminarOperacao(cts);
+            Estado = EstadoDoDigitalizar.Pagina;
+        }
+        catch (Exception ex)
+        {
+            TerminarOperacao(cts);
+            MostrarErroDeProcessamento(ex, "Não foi possível aplicar a qualidade da imagem. Tente de novo.");
         }
     }
 
@@ -965,6 +1207,7 @@ public sealed partial class DigitalizarViewModel : ObservableObject
     public async Task<ResultadoDigitalizacao?> ConcluirAsync()
     {
         if (Ocupado || Paginas.Count == 0) return null;
+        CancelarEstimativas();
         var lista = Paginas.Select(p => p.ParaMontar()).ToList();
         int n = lista.Count;
         bool comOcr = Ocr;

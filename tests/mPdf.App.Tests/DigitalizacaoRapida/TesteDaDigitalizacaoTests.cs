@@ -76,11 +76,17 @@ public sealed class TesteDaDigitalizacaoTests : IDisposable
 
     private static readonly byte[] Png = MiniPng();
 
-    private static byte[] MiniPng()
+    private static byte[] MiniPng(int altura = 6)
     {
-        using var m = new Mat(6, 4, MatType.CV_8UC1, Scalar.All(200));
+        using var m = new Mat(altura, 4, MatType.CV_8UC1, Scalar.All(200));
         return m.ImEncode(".png");
     }
+
+    /// PNG de tamanho diferente para cada compressão (revisão M5: o tamanho mostrado tem de vir da página RECODIFICADA).
+    private static byte[] PngDa(CompressaoDaPagina c) => c == CompressaoDaPagina.Normal ? Png : MiniPng(40 + 40 * (int)c);
+
+    /// Quando não nulo, o preparo falso devolve esta página (para o dpi nativo/final).
+    private PaginaCodificada? _saidaDoPreparo;
 
     private (TesteDaDigitalizacaoViewModel Vm, ConfiguracoesDigitalizacaoViewModel Form) Criar(Action<ConfiguracoesDigitalizacaoViewModel>? ajustar = null,
         Func<Task>? fechamentoAnterior = null, TimeSpan? prazoDoFechamentoAnterior = null, ICatalogoDeFontes? catalogo = null)
@@ -101,7 +107,8 @@ public sealed class TesteDaDigitalizacaoTests : IDisposable
                 }
                 if (_falhaNoPreparo is { } f) throw f;
                 o?.RotacaoParaEndireitar(new PaginaCodificada(Png, FormatoDaImagem.Png, 4, 6, 200, "teste"), ct);
-                return new PaginaCodificada(Png, FormatoDaImagem.Png, 4, 6, 100, "teste");
+                if (_saidaDoPreparo is { } fixa) return fixa;
+                return new PaginaCodificada(PngDa(p.Opcoes.Compressao), FormatoDaImagem.Png, 4, 6, 100, "teste");
             },
             criarOrientador: () =>
             {
@@ -658,6 +665,78 @@ public sealed class TesteDaDigitalizacaoTests : IDisposable
         Assert.Equal(0, _reservas);
         Assert.Equal(0, _reserva!.Liberacoes);
         Assert.Empty(_falhas);
+    }
+
+    // v2.21.0: as 4 opções de qualidade reprocessam a última captura (sem nova foto) e a janela mostra o tamanho
+    // estimado da página codificada — a ferramenta de ajuste fino.
+    [Fact]
+    public async Task MudarQualidade_ReprocessaSemNovaFoto_EMostraOTamanhoEstimado()
+    {
+        _catalogo.Dispositivos.Add(CatalogoFake.Cam());
+        var (vm, form) = Criar(f => f.Ocr = false);
+        await vm.IniciarAsync();
+        await vm.CapturarCommand.ExecuteAsync(null);
+        Assert.Single(_preparos);
+        Assert.Equal(QualidadeDaImagem.TextoDoTamanho(Png.Length) + " por página (PNG)", vm.TextoDoTamanho);
+
+        form.ResolucaoFinal = 300;
+        await vm.Trabalho;
+        form.Realce = RealceDaFolha.Suave;
+        await vm.Trabalho;
+        form.Nitidez = NitidezDaFolha.Forte;
+        await vm.Trabalho;
+        form.Compressao = CompressaoDaPagina.Alta;
+        await vm.Trabalho;
+
+        Assert.Equal(1, _catalogo.UltimaCamera.Fotos);
+        Assert.Equal(5, _preparos.Count);
+        var o = _preparos[^1].Pagina.Opcoes;
+        Assert.Equal((300, RealceDaFolha.Suave, NitidezDaFolha.Forte, CompressaoDaPagina.Alta), (o.Resolucao, o.Realce, o.Nitidez, o.Compressao));
+        Assert.Equal(PngDa(CompressaoDaPagina.Alta).Length, vm.Resultado!.TamanhoBytes);
+        Assert.NotEqual(Png.Length, vm.Resultado.TamanhoBytes);
+        Assert.Contains("KB por página", vm.TextoDoTamanho);
+        await vm.EncerrarAsync();
+    }
+
+    /// Revisão I2: ampliada para 300 dpi, a página de uma câmera de 74 dpi mostra os dois e continua avisando do OCR.
+    [Fact]
+    public async Task ResolucaoFinal_MostraODpiDaCameraEOFinal_EOAvisoDeOcrSegueOdaCamera()
+    {
+        _catalogo.Dispositivos.Add(CatalogoFake.Cam());
+        _saidaDoPreparo = new PaginaCodificada(Png, FormatoDaImagem.Png, 4, 6, 300, "teste", DpiNativo: 74);
+        var (vm, _) = Criar(f => { f.Ocr = true; f.Giro = GiroDaPagina.Direita; });
+        await vm.IniciarAsync();
+        await vm.CapturarCommand.ExecuteAsync(null);
+        Assert.Contains("≈ 74 dpi da câmera → 300 dpi", vm.TextoDoResultado);
+        Assert.Contains("resolução baixa — o OCR pode falhar", vm.TextoDoResultado);
+        _saidaDoPreparo = new PaginaCodificada(Png, FormatoDaImagem.Png, 4, 6, 300, "teste", DpiNativo: 300);
+        await vm.CapturarCommand.ExecuteAsync(null);
+        Assert.Contains("≈ 300 dpi", vm.TextoDoResultado);
+        Assert.DoesNotContain("câmera →", vm.TextoDoResultado);
+        Assert.DoesNotContain("resolução baixa", vm.TextoDoResultado);
+        await vm.EncerrarAsync();
+    }
+
+    /// Revisão M6: com o scanner só a Compressão vale — mexer em resolução final, realce ou nitidez não reprocessa (nem
+    /// roda de novo a orientação por OCR) para um resultado idêntico.
+    [Fact]
+    public async Task Scanner_SoACompressaoReprocessa()
+    {
+        _catalogo.Dispositivos.Add(CatalogoFake.Scan());
+        var (vm, form) = Criar(f => f.Ocr = false);
+        await vm.IniciarAsync();
+        await vm.CapturarCommand.ExecuteAsync(null);
+        Assert.Single(_preparos);
+        form.ResolucaoFinal = 300;
+        form.Realce = RealceDaFolha.Forte;
+        form.Nitidez = NitidezDaFolha.Forte;
+        await vm.Trabalho;
+        Assert.Single(_preparos);
+        form.Compressao = CompressaoDaPagina.SemPerdas;
+        await vm.Trabalho;
+        Assert.Equal(2, _preparos.Count);
+        Assert.Equal(PngDa(CompressaoDaPagina.SemPerdas).Length, vm.Resultado!.TamanhoBytes);
+        await vm.EncerrarAsync();
     }
 
     // ---------------------------------------------------------------- scanner

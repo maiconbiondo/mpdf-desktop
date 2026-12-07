@@ -15,6 +15,15 @@ public interface IProcessamentoDaDigitalizacao
 
     /// Folha pronta (perspectiva, papel, realce). Com `CantosManuais` a detecção não roda.
     FolhaProcessada Processar(PaginaCapturada captura, OpcoesDaFolha opcoes);
+
+    /// v2.21.0: a página codificada como vai para o PDF (sem giro) — o diálogo mostra o tamanho e a reaproveita no
+    /// Concluir (revisão I3: codificada uma vez só).
+    PaginaCodificada Codificar(FolhaProcessada folha, CompressaoDaPagina compressao) =>
+        CodificadorDeDigitalizacao.Codificar(folha, compressao);
+
+    /// v2.21.0: idem para uma página do scanner (modo de cor + compressão, sem giro).
+    PaginaCodificada CodificarDoScanner(PaginaCapturada captura, ModoDeCor modo, CompressaoDaPagina compressao) =>
+        CodificadorDeDigitalizacao.CodificarDoScanner(captura, modo, 0, compressao);
 }
 
 public sealed class ProcessamentoPadrao : IProcessamentoDaDigitalizacao

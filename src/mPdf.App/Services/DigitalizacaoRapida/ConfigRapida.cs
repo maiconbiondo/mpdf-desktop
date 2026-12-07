@@ -44,6 +44,10 @@ public sealed record ConfigRapida(
 {
     public const string PadraoNomePadrao = "Digitalização {data} {hora}";
 
+    /// v2.21.0: resolução final, realce, nitidez e compressão (padrão = v2.20.0). Propriedade `init` (não posicional)
+    /// para nenhum construtor existente quebrar; entra na igualdade do record (o "Salvar" da aba vê a alteração).
+    public QualidadeDaImagem Qualidade { get; init => field = value ?? QualidadeDaImagem.Padrao; } = QualidadeDaImagem.Padrao;
+
     private static string Documentos => Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
 
     /// Documentos\Digitalizações — criada no 1º uso.
@@ -76,7 +80,7 @@ public sealed record ConfigRapida(
     /// Como uma captura vira página do PDF com esta config (bandeja, lote e a prévia do "Testar agora" — um lugar só).
     /// Giro fixo = `Rotacao` do usuário + `OrientacaoAutomatica = false`.
     public PaginaParaMontar ParaMontar(PaginaCapturada captura) =>
-        new(captura, new OpcoesDaFolha(Modo, GrausFixos, null, PapelPreferido), OrientacaoAutomatica: Giro == GiroDaPagina.Automatico);
+        new(captura, Qualidade.Aplicar(new OpcoesDaFolha(Modo, GrausFixos, null, PapelPreferido)), OrientacaoAutomatica: Giro == GiroDaPagina.Automatico);
 
     public static ConfigRapida Padrao => De(new OpcoesDigitalizacaoRapida());
 
@@ -102,23 +106,31 @@ public sealed record ConfigRapida(
             o.IniciarComWindows,
             atalho,
             Enumerado(o.Sensibilidade, SensibilidadeDoLote.Normal),
-            Enumerado(o.Giro, GiroDaPagina.Automatico));
+            Enumerado(o.Giro, GiroDaPagina.Automatico))
+        {
+            Qualidade = QualidadeDaImagem.De(o.Resolucao, o.Realce, o.Nitidez, o.Compressao),
+        };
     }
 
-    public OpcoesDigitalizacaoRapida ParaOpcoes() => new(
-        DispositivoId,
-        Modo == ModoDeCor.TonsDeCinza ? null : Modo.ToString(),
-        Dpi,
-        Origem == OrigemDoScanner.Vidro ? null : Origem.ToString(),
-        Papel == PapelEscolhido.Automatico ? null : Papel.ToString(),
-        Ocr,
-        string.Equals(Pasta, PastaPadrao, StringComparison.OrdinalIgnoreCase) ? null : Pasta,
-        PadraoNome == PadraoNomePadrao ? null : PadraoNome,
-        Clique == ComportamentoDoClique.UmClique ? null : Clique.ToString(),
-        IniciarComWindows,
-        Atalho is null ? "" : Atalho == AtalhoTeclado.Padrao ? null : Atalho.ToString(),
-        Sensibilidade == SensibilidadeDoLote.Normal ? null : Sensibilidade.ToString(),
-        Giro == GiroDaPagina.Automatico ? null : Giro.ToString());
+    public OpcoesDigitalizacaoRapida ParaOpcoes()
+    {
+        var q = Qualidade.ParaTexto();
+        return new(
+            DispositivoId,
+            Modo == ModoDeCor.TonsDeCinza ? null : Modo.ToString(),
+            Dpi,
+            Origem == OrigemDoScanner.Vidro ? null : Origem.ToString(),
+            Papel == PapelEscolhido.Automatico ? null : Papel.ToString(),
+            Ocr,
+            string.Equals(Pasta, PastaPadrao, StringComparison.OrdinalIgnoreCase) ? null : Pasta,
+            PadraoNome == PadraoNomePadrao ? null : PadraoNome,
+            Clique == ComportamentoDoClique.UmClique ? null : Clique.ToString(),
+            IniciarComWindows,
+            Atalho is null ? "" : Atalho == AtalhoTeclado.Padrao ? null : Atalho.ToString(),
+            Sensibilidade == SensibilidadeDoLote.Normal ? null : Sensibilidade.ToString(),
+            Giro == GiroDaPagina.Automatico ? null : Giro.ToString(),
+            q.Resolucao, q.Realce, q.Nitidez, q.Compressao);
+    }
 
     private static T Enumerado<T>(string? texto, T padrao) where T : struct, Enum =>
         !string.IsNullOrWhiteSpace(texto) && !int.TryParse(texto, out _) && Enum.TryParse<T>(texto, true, out var v) && Enum.IsDefined(v)

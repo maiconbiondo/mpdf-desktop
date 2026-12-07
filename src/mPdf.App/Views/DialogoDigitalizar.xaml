@@ -456,6 +456,94 @@
                                      AutomationProperties.Name="Tamanho do papel"/>
                         </StackPanel>
 
+                        <!-- Qualidade da imagem (v2.21.0): vale para as próximas capturas; "Aplicar à página N" refaz a selecionada.
+                             Recolhível (fechada ao abrir): a coluna de opções cabe sem rolar na altura de 768 px. -->
+                        <StackPanel x:Name="BlocoQualidade" Visibility="{Binding TemAparelho, Converter={StaticResource BoolVis}}">
+                            <ToggleButton x:Name="TglQualidade" Margin="0,12,0,4" HorizontalAlignment="Stretch" Cursor="Hand"
+                                          FocusVisualStyle="{x:Null}" AutomationProperties.Name="Qualidade da imagem"
+                                          ToolTip="Resolução final, compressão, realce e nitidez">
+                                <ToggleButton.Template>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <Border x:Name="Bd" Background="Transparent" BorderBrush="Transparent" BorderThickness="1"
+                                                CornerRadius="6" Padding="0,3">
+                                            <DockPanel>
+                                                <TextBlock x:Name="Seta" DockPanel.Dock="Right" FontFamily="{DynamicResource Fonte.Phosphor}" FontSize="13"
+                                                           VerticalAlignment="Center" Margin="0,0,4,0" Foreground="{DynamicResource Cor.TextoSecundario}"
+                                                           Text="{icons:PhosphorIcon caret-down}"/>
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Style="{StaticResource SecaoIcone}" Text="{icons:PhosphorIcon sun}"/>
+                                                    <TextBlock Text="Qualidade da imagem" Style="{StaticResource mPdf.Dialog.LabelForte}"/>
+                                                </StackPanel>
+                                            </DockPanel>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsChecked" Value="True">
+                                                <Setter TargetName="Seta" Property="Text" Value="{icons:PhosphorIcon caret-up}"/>
+                                            </Trigger>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Cor.SuperficieHover}"/>
+                                            </Trigger>
+                                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource Cor.Primaria}"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                            </ToggleButton>
+                            <StackPanel x:Name="ConteudoQualidade" Visibility="{Binding IsChecked, ElementName=TglQualidade, Converter={StaticResource BoolVis}}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="104"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <TextBlock Grid.Row="0" Text="Resolução final" Style="{StaticResource Dica}" VerticalAlignment="Center" Margin="0,0,8,6"
+                                           Visibility="{Binding EhCamera, Converter={StaticResource BoolVis}}"/>
+                                <ComboBox x:Name="CmbResolucaoFinal" Grid.Row="0" Grid.Column="1" Style="{StaticResource mPdf.Combo}" Margin="0,0,0,6"
+                                          ItemsSource="{Binding ResolucoesFinais}" DisplayMemberPath="Rotulo" SelectedValuePath="Valor"
+                                          SelectedValue="{Binding ResolucaoFinal, Mode=TwoWay}" AutomationProperties.Name="Resolução final"
+                                          ToolTip="Mais dpi = arquivo maior; acima da resolução da câmera a página só é ampliada (não ganha detalhe). Original usa a resolução da câmera."
+                                          Visibility="{Binding EhCamera, Converter={StaticResource BoolVis}}"/>
+                                <TextBlock Grid.Row="1" Text="Compressão" Style="{StaticResource Dica}" VerticalAlignment="Center" Margin="0,0,8,6"/>
+                                <ComboBox x:Name="CmbCompressao" Grid.Row="1" Grid.Column="1" Style="{StaticResource mPdf.Combo}" Margin="0,0,0,6"
+                                          ItemsSource="{Binding Compressoes}" DisplayMemberPath="Rotulo" SelectedValuePath="Valor"
+                                          SelectedValue="{Binding Compressao, Mode=TwoWay}" AutomationProperties.Name="Compressão"
+                                          ToolTip="Preto e branco é sempre PNG de 1 bit."/>
+                                <TextBlock Grid.Row="2" Text="Realce" Style="{StaticResource Dica}" VerticalAlignment="Center" Margin="0,0,8,6"
+                                           Visibility="{Binding EhCamera, Converter={StaticResource BoolVis}}"/>
+                                <ComboBox x:Name="CmbRealce" Grid.Row="2" Grid.Column="1" Style="{StaticResource mPdf.Combo}" Margin="0,0,0,6"
+                                          ItemsSource="{Binding Realces}" DisplayMemberPath="Rotulo" SelectedValuePath="Valor"
+                                          SelectedValue="{Binding Realce, Mode=TwoWay}" AutomationProperties.Name="Realce"
+                                          ToolTip="Tira a sombra e clareia o papel. Suave preserva traços claros; Nenhum deixa a foto como veio."
+                                          Visibility="{Binding EhCamera, Converter={StaticResource BoolVis}}"/>
+                                <TextBlock Grid.Row="3" Text="Nitidez" Style="{StaticResource Dica}" VerticalAlignment="Center" Margin="0,0,8,6"
+                                           Visibility="{Binding EhCamera, Converter={StaticResource BoolVis}}"/>
+                                <ComboBox x:Name="CmbNitidez" Grid.Row="3" Grid.Column="1" Style="{StaticResource mPdf.Combo}" Margin="0,0,0,6"
+                                          ItemsSource="{Binding Nitidezes}" DisplayMemberPath="Rotulo" SelectedValuePath="Valor"
+                                          SelectedValue="{Binding Nitidez, Mode=TwoWay}" AutomationProperties.Name="Nitidez"
+                                          Visibility="{Binding EhCamera, Converter={StaticResource BoolVis}}"/>
+                            </Grid>
+                            <TextBlock x:Name="LblDicaQualidade" Text="{Binding DicaQualidade}" Style="{StaticResource Dica}" Margin="0,0,0,4"
+                                       Visibility="{Binding DicaQualidade, Converter={StaticResource TemValorVis}}"/>
+                            <Button x:Name="BtnAplicarQualidade" Command="{Binding AplicarQualidadeCommand}" HorizontalAlignment="Left" Margin="0,2,0,0"
+                                    Padding="10,4" FontSize="12" Style="{StaticResource mPdf.Button.DialogSuaveAzul}"
+                                    AutomationProperties.Name="{Binding TextoAplicarQualidade}"
+                                    ToolTip="Refaz a página selecionada com a qualidade escolhida (as próximas capturas já saem assim)"
+                                    Visibility="{Binding QualidadeDifereDaPagina, Converter={StaticResource BoolVis}}">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock FontFamily="{DynamicResource Fonte.Phosphor}" FontSize="13" VerticalAlignment="Center" Margin="0,0,6,0"
+                                               Text="{icons:PhosphorIcon arrows-clockwise}"/>
+                                    <TextBlock x:Name="LblAplicarQualidade" Text="{Binding TextoAplicarQualidade}" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            </StackPanel>
+                        </StackPanel>
+
                         <!-- OCR -->
                         <CheckBox x:Name="ChkOcr" IsChecked="{Binding Ocr, Mode=TwoWay}" Margin="0,14,0,0" Style="{StaticResource mPdf.Check}"
                                   AutomationProperties.Name="Tornar texto pesquisável (OCR)">
@@ -661,6 +749,11 @@
                                 </DockPanel>
                                 <DockPanel x:Name="BlocoResultado">
                                     <TextBlock DockPanel.Dock="Top" Text="Resultado" Style="{StaticResource Dica}" Margin="0,0,0,5"/>
+                                    <!-- v2.21.0: tamanho estimado da página no PDF (com a compressão/resolução desta página). -->
+                                    <TextBlock x:Name="LblTamanhoPagina" DockPanel.Dock="Bottom" Text="{Binding Selecionada.TextoDoTamanho}"
+                                               Style="{StaticResource Dica}" TextAlignment="Center" Margin="0,6,0,0"
+                                               AutomationProperties.LiveSetting="Polite"
+                                               Visibility="{Binding Selecionada.TextoDoTamanho, Converter={StaticResource TemValorVis}, FallbackValue=Collapsed}"/>
                                     <Border Background="White" HorizontalAlignment="Center" VerticalAlignment="Center"
                                             BorderBrush="{DynamicResource Cor.BordaSutil}" BorderThickness="1" SnapsToDevicePixels="True">
                                         <Border.Effect>

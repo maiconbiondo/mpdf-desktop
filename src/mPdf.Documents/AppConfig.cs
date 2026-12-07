@@ -31,13 +31,20 @@ public enum PosicaoMenuAnotacao
 /// assembly não pode referenciar), então os campos são texto/número: `Origem` = Vidro/Alimentador/
 /// AlimentadorFrenteEVerso, `Modo` = Colorido/TonsDeCinza/PretoEBranco, `Papel` = A4/Carta/Oficio (null =
 /// Automático), `Dpi` 0 = padrão do modo. Um valor que o App não reconhece cai no padrão (nunca lança).
+/// Qualidade da imagem (v2.21.0, no FIM com default null = o comportamento da v2.20.0): `Resolucao` = dpi final da
+/// câmera (200/300/400/600; null = Original), `Realce` = Nenhum/Suave/Normal/Forte, `Nitidez` = Nenhuma/Suave/Forte,
+/// `Compressao` = Economica/Normal/Alta/SemPerdas.
 public sealed record OpcoesDigitalizacaoManual(
     string? DispositivoId = null,
     string? Origem = null,
     string? Modo = null,
     int Dpi = 0,
     string? Papel = null,
-    bool Ocr = true);
+    bool Ocr = true,
+    int? Resolucao = null,
+    string? Realce = null,
+    string? Nitidez = null,
+    string? Compressao = null);
 
 /// Opções da Digitalização rápida (Tarefa 6) — modo sem janela, disparado pelo ícone da bandeja ou pelo atalho global.
 /// Campo PRÓPRIO, separado de <see cref="OpcoesDigitalizacaoManual"/> (o diálogo). Mesma regra de texto/número (os enums
@@ -48,7 +55,9 @@ public sealed record OpcoesDigitalizacaoManual(
 /// Windows desligado; `Atalho` null = "Ctrl+Alt+D" ("" = sem atalho); `Sensibilidade` null = "Normal" (Baixa/Alta, só
 /// para a captura automática do Lote); `Giro` null = "Automatico" (pelo texto, só com OCR; os giros fixos são
 /// NaoGirar/Direita/MeiaVolta/Esquerda — T7). Campo novo no FIM com default: um config.json antigo sem ele continua
-/// valendo (System.Text.Json usa o default do parâmetro), e nenhum outro campo (a pasta!) muda.
+/// valendo (System.Text.Json usa o default do parâmetro), e nenhum outro campo (a pasta!) muda. Qualidade da imagem
+/// (v2.21.0): `Resolucao`/`Realce`/`Nitidez`/`Compressao`, mesmos valores de <see cref="OpcoesDigitalizacaoManual"/>,
+/// null = padrão.
 public sealed record OpcoesDigitalizacaoRapida(
     string? DispositivoId = null,
     string? Modo = null,
@@ -62,7 +71,11 @@ public sealed record OpcoesDigitalizacaoRapida(
     bool IniciarComWindows = false,
     string? Atalho = null,
     string? Sensibilidade = null,
-    string? Giro = null);
+    string? Giro = null,
+    int? Resolucao = null,
+    string? Realce = null,
+    string? Nitidez = null,
+    string? Compressao = null);
 
 /// Configuração persistida do app (Task 3, Plano 3a) — JSON em `%AppData%\mPDF\config.json`, mesmo
 /// exemplar de `RecentFilesStore` (mPdf.App.Services): diretório injetável no construtor (testes usam

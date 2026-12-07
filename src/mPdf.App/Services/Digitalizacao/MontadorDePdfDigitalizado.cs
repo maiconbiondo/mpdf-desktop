@@ -5,7 +5,11 @@ namespace mPdf.App.Services.Digitalizacao;
 /// Uma página da lista do diálogo: a captura crua + como tratá-la (modo de cor, giro, cantos ajustados, papel).
 /// Câmera passa pelo `ProcessadorDeFolha`; scanner só pelo modo de cor e giro (`CodificadorDeDigitalizacao`).
 /// `OrientacaoAutomatica = false`: a página nunca passa pelo orientador (revisão M5: o usuário já a girou à mão).
-public sealed record PaginaParaMontar(PaginaCapturada Captura, OpcoesDaFolha Opcoes, bool OrientacaoAutomatica = true);
+/// `Pronta` (v2.21.0, revisão I3): a página JÁ codificada com exatamente estas opções (o diálogo codifica a página
+/// selecionada para mostrar o tamanho estimado) — o montador usa ela em vez de processar de novo. Quem monta o registro
+/// garante que ela corresponde às `Opcoes`; o re-preparo do orientador (giro novo) a descarta.
+public sealed record PaginaParaMontar(PaginaCapturada Captura, OpcoesDaFolha Opcoes, bool OrientacaoAutomatica = true,
+    PaginaCodificada? Pronta = null);
 
 /// PDF montado + a escolha de codificador de cada página (na ordem).
 public sealed record ResultadoDaMontagem(byte[] Pdf, IReadOnlyList<string> Escolhas);
@@ -29,9 +33,10 @@ public sealed class MontadorDePdfDigitalizado
     public static PaginaCodificada Preparar(PaginaParaMontar pagina)
     {
         ArgumentNullException.ThrowIfNull(pagina);
+        if (pagina.Pronta is { } pronta) return pronta;
         return pagina.Captura.Fonte == TipoDeFonte.Camera
-            ? CodificadorDeDigitalizacao.Codificar(ProcessadorDeFolha.Processar(pagina.Captura, pagina.Opcoes))
-            : CodificadorDeDigitalizacao.CodificarDoScanner(pagina.Captura, pagina.Opcoes.Modo, pagina.Opcoes.Rotacao);
+            ? CodificadorDeDigitalizacao.Codificar(ProcessadorDeFolha.Processar(pagina.Captura, pagina.Opcoes), pagina.Opcoes.Compressao)
+            : CodificadorDeDigitalizacao.CodificarDoScanner(pagina.Captura, pagina.Opcoes.Modo, pagina.Opcoes.Rotacao, pagina.Opcoes.Compressao);
     }
 
     /// Com `orientador` (só quando o OCR vai rodar): a página já codificada vai a ele e, se ele pedir um giro, é
@@ -57,7 +62,7 @@ public sealed class MontadorDePdfDigitalizado
         ct.ThrowIfCancellationRequested();
         try
         {
-            return Preparar(pagina with { Opcoes = pagina.Opcoes with { Rotacao = (pagina.Opcoes.Rotacao + giro) % 360 } });
+            return Preparar(pagina with { Opcoes = pagina.Opcoes with { Rotacao = (pagina.Opcoes.Rotacao + giro) % 360 }, Pronta = null });
         }
         catch (Exception ex) // o re-preparo não usa o token: qualquer exceção aqui é falha (a página segue como estava)
         {

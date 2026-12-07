@@ -19,20 +19,44 @@ public readonly record struct PontoDaFolha(double X, double Y);
 /// codificador empacota em PNG de 1 bit).
 public enum FormatoDePixels { Bgr24, Cinza8, PretoEBranco }
 
+/// Realce de Tons de cinza e Colorido (v2.21.0). `Nenhum` = só a conversão de cor (a foto retificada como veio);
+/// `Suave` = aplaina a iluminação sem estourar o branco (branco em 250 + leve gama — traço claro continua visível);
+/// `Normal` = o realce da v2.20.0 (branco em 230); `Forte` = mais contraste (branco em 215, preto esticado). Preto e
+/// branco tem o próprio tratamento (limiar adaptativo) e ignora esta opção.
+public enum RealceDaFolha { Nenhum, Suave, Normal, Forte }
+
+/// Nitidez (v2.21.0): máscara de desfoque (unsharp mask) com raio proporcional ao dpi final. Só Tons de cinza/Colorido.
+public enum NitidezDaFolha { Nenhuma, Suave, Forte }
+
+/// Compressão da página codificada (v2.21.0). `Economica` = JPEG q74 (o "q75" do plano — ver o codificador); `Normal` = a da v2.20.0 (cinza q88 ou PNG, o
+/// menor; cor q90); `Alta` = JPEG q95 (cinza ainda fica com o PNG se for menor); `SemPerdas` = PNG (8 bits cinza / 24
+/// bits cor). Preto e branco é PNG de 1 bit em todas.
+public enum CompressaoDaPagina { Economica, Normal, Alta, SemPerdas }
+
 /// Opções do processamento de uma folha. `Rotacao` em graus, múltiplo de 90, positivo = horário. `CantosManuais` =
 /// os 4 cantos ajustados pelo usuário na UI (qualquer ordem), em px da imagem de origem; com eles a detecção não roda.
 /// `PapelPreferido` desempata papéis de MESMA proporção (A4 e A5 são ambos √2) — sem ele, vale A4.
+/// Qualidade (v2.21.0, campos no FIM com default = comportamento da v2.20.0): `Resolucao` = dpi final da folha (0 =
+/// a resolução nativa do encaixe; a folha é reamostrada ANTES do realce, o tamanho físico não muda); `Realce`,
+/// `Nitidez`; `Compressao` (usada pelo codificador). Câmera usa todos; scanner só a `Compressao` (o dpi é pedido ao
+/// aparelho e o vidro já tem luz uniforme). Valor fora do enum = o padrão, nunca lança.
 public sealed record OpcoesDaFolha(
     ModoDeCor Modo = ModoDeCor.TonsDeCinza,
     int Rotacao = 0,
     IReadOnlyList<PontoDaFolha>? CantosManuais = null,
-    PapelDaFolha? PapelPreferido = null);
+    PapelDaFolha? PapelPreferido = null,
+    int Resolucao = 0,
+    RealceDaFolha Realce = RealceDaFolha.Normal,
+    NitidezDaFolha Nitidez = NitidezDaFolha.Nenhuma,
+    CompressaoDaPagina Compressao = CompressaoDaPagina.Normal);
 
 /// Resultado da detecção: os 4 cantos (TL, TR, BR, BL) em px da origem. Sem folha, `Encontrada` = false e os cantos
 /// são os do quadro inteiro — a UI mostra "borda não encontrada" e deixa o usuário ajustar.
 public sealed record DeteccaoDaFolha(IReadOnlyList<PontoDaFolha> Cantos, bool Encontrada, int LarguraPx, int AlturaPx);
 
-/// Folha pronta: pixels crus no `Formato`, `Dpi` derivado do encaixe no papel (px ÷ polegadas do papel).
+/// Folha pronta: pixels crus no `Formato`, `Dpi` derivado do encaixe no papel (px ÷ polegadas do papel) — ou o da
+/// Resolução final, quando reamostrada. `DpiNativo` (v2.21.0, revisão I2) = o do encaixe, ANTES da reamostragem: o
+/// detalhe real que a câmera entregou (0 = igual a `Dpi`).
 public sealed record FolhaProcessada(
     byte[] Pixels,
     FormatoDePixels Formato,
@@ -44,13 +68,18 @@ public sealed record FolhaProcessada(
     bool BordaEncontrada,
     bool CantosManuais,
     ModoDeCor Modo,
-    double AnguloEndireitado)
+    double AnguloEndireitado,
+    double DpiNativo = 0)
 {
+    /// O detalhe que a folha tem de fato: o menor entre o dpi final e o nativo (ampliar não cria detalhe; reduzir tira).
+    public double DpiEfetivo => DpiNativo > 0 ? Math.Min(Dpi, DpiNativo) : Dpi;
+
     /// A detecção falhou e o quadro inteiro foi usado — a UI avisa "borda não encontrada".
     public bool BordaNaoEncontrada => !BordaEncontrada && !CantosManuais;
 
-    /// Abaixo de 150 dpi o OCR tende a falhar (webcam 1080p dá ~74 dpi numa A4) — o diálogo avisa.
-    public bool ResolucaoBaixaParaOcr => Dpi < ProcessadorDeFolha.DpiMinimoParaOcr;
+    /// Abaixo de 150 dpi o OCR tende a falhar (webcam 1080p dá ~74 dpi numa A4) — o diálogo avisa. Pelo detalhe real
+    /// (<see cref="DpiEfetivo"/>): Resolução final 300 sobre uma webcam de 74 dpi continua avisando.
+    public bool ResolucaoBaixaParaOcr => DpiEfetivo < ProcessadorDeFolha.DpiMinimoParaOcr;
 
     public int Stride => Formato == FormatoDePixels.Bgr24 ? Largura * 3 : Largura;
 }
@@ -58,6 +87,14 @@ public sealed record FolhaProcessada(
 public static class ProcessadorDeFolha
 {
     public const double DpiMinimoParaOcr = 150;
+
+    /// Faixa aceita da `Resolucao` final; fora dela = Original.
+    public const int ResolucaoMinima = 50, ResolucaoMaxima = 1200;
+
+    /// Teto de pixels da folha reamostrada: acima disso o dpi final é reduzido até caber. Revisão I1: ABAIXO do limite
+    /// do motor de PDF (`PdfEditor.MaxImagePixels` = 50 MP, privado lá; travado por teste) com folga — uma tira estreita
+    /// (papel Livre, lado curto = largura de uma A4) a 600 dpi passava de 50 MP e derrubava o PDF inteiro.
+    public const long PixelsMaximos = 48_000_000;
 
     /// Tolerância do encaixe no papel (diferença relativa de proporção). ±4 % = o do spike.
     public const double ToleranciaDoPapel = 0.04;
@@ -119,8 +156,19 @@ public static class ProcessadorDeFolha
             cantos = CantosDoQuadro(img);
         }
 
-        using (folha)
-        using (var realcada = Realcar(folha, opcoes.Modo, dpi))
+        int alvo = opcoes.Resolucao is >= ResolucaoMinima and <= ResolucaoMaxima ? opcoes.Resolucao : 0;
+        double dpiNativo = dpi;
+        // Revisão I4: ao AMPLIAR (Colorido / Tons de cinza), realce e nitidez rodam na resolução nativa e a folha é
+        // reamostrada depois — a curva e a superfície do papel não ganham nada com pixels interpolados e o custo
+        // (memória e tempo, vários Mats do tamanho cheio) cai pelo quadrado da escala. Reduzir: antes, como sempre. P&B
+        // reamostra antes do limiar (a saída tem de continuar só 0/255).
+        bool ampliarDepois = alvo > dpi && dpi > 0 && opcoes.Modo != ModoDeCor.PretoEBranco;
+        if (alvo > 0 && !ampliarDepois) (folha, dpi) = Reamostrar(folha, dpi, alvo);
+
+        Mat realcada;
+        using (folha) realcada = Realcar(folha, opcoes.Modo, dpi, opcoes.Realce, opcoes.Nitidez);
+        if (ampliarDepois) (realcada, dpi) = Reamostrar(realcada, dpi, alvo);
+        using (realcada)
         using (var girada = Girar(realcada, rotacao))
         {
             var formato = opcoes.Modo switch
@@ -130,7 +178,7 @@ public static class ProcessadorDeFolha
                 _ => FormatoDePixels.Cinza8,
             };
             return new FolhaProcessada(Bytes(girada), formato, girada.Width, girada.Height, dpi, papel, cantos,
-                BordaEncontrada: manuais is null && quad is not null, CantosManuais: manuais is not null, opcoes.Modo, angulo);
+                BordaEncontrada: manuais is null && quad is not null, CantosManuais: manuais is not null, opcoes.Modo, angulo, dpiNativo);
         }
     }
 
@@ -320,6 +368,30 @@ public static class ProcessadorDeFolha
         return (escolhido.Papel, escolhido.LadoCurtoPol, escolhido.Aspecto);
     }
 
+    /// Leva a folha ao dpi `alvo` (Lanczos4 ao aumentar, Area ao reduzir) e devolve o dpi gravado. O tamanho físico
+    /// (px ÷ dpi) não muda. Descarta a folha de entrada quando cria outra. Acima de <see cref="PixelsMaximos"/>, o dpi
+    /// cai até caber.
+    private static (Mat Folha, double Dpi) Reamostrar(Mat folha, double dpi, int alvo)
+    {
+        if (dpi <= 0) return (folha, dpi);
+        double escala = alvo / dpi, dpiFinal = alvo;
+        double pixels = (double)folha.Width * folha.Height * escala * escala;
+        bool noTeto = pixels > PixelsMaximos;
+        if (noTeto)
+        {
+            escala *= Math.Sqrt(PixelsMaximos / pixels);
+            dpiFinal = dpi * escala;
+        }
+        // No teto, arredonda para BAIXO: o arredondamento comum passava do teto por alguns milhares de pixels.
+        Func<double, double> arredondar = noTeto ? Math.Floor : Math.Round;
+        int w = Math.Max(1, (int)arredondar(folha.Width * escala)), h = Math.Max(1, (int)arredondar(folha.Height * escala));
+        if (w == folha.Width && h == folha.Height) return (folha, dpiFinal);
+        var saida = new Mat();
+        Cv2.Resize(folha, saida, new Size(w, h), 0, 0, escala > 1 ? InterpolationFlags.Lanczos4 : InterpolationFlags.Area);
+        folha.Dispose();
+        return (saida, dpiFinal);
+    }
+
     // ---- endireitar (só quando a borda não foi achada) ------------------------------------------------------------
 
     /// Inclinação do texto pelo perfil de projeção (variância das somas das linhas numa versão binária reduzida): busca
@@ -376,15 +448,24 @@ public static class ProcessadorDeFolha
     /// (carimbo, logotipo, foto, bloco sólido), que uma divisão pelo fundo LOCAL "comeria" (o miolo de um bloco grande
     /// virava "papel escuro" e saía branco — só o contorno ficava). P&B: divisão pelo fundo local + limiar adaptativo
     /// gaussiano — áreas sólidas grandes viram contorno vazado (aceito: P&B é para texto).
-    private static Mat Realcar(Mat bgr, ModoDeCor modo, double dpi)
+    /// v2.21.0: `realce` escolhe a curva (Nenhum = sem aplainar) e `nitidez` passa a máscara de desfoque depois — só em
+    /// Colorido e Tons de cinza (P&B ignora os dois).
+    private static Mat Realcar(Mat bgr, ModoDeCor modo, double dpi, RealceDaFolha realce, NitidezDaFolha nitidez)
     {
-        if (modo == ModoDeCor.Colorido) return AplainarCor(bgr);
+        if (!Enum.IsDefined(realce)) realce = RealceDaFolha.Normal;
+        if (modo == ModoDeCor.Colorido)
+        {
+            var cor = realce == RealceDaFolha.Nenhum ? bgr.Clone() : AplainarCor(bgr, Curva(realce));
+            Afiar(cor, nitidez, dpi);
+            return cor;
+        }
 
         var cinza = new Mat();
         Cv2.CvtColor(bgr, cinza, ColorConversionCodes.BGR2GRAY);
         if (modo == ModoDeCor.TonsDeCinza)
         {
-            AplainarSuave(cinza);
+            if (realce != RealceDaFolha.Nenhum) AplainarSuave(cinza, Curva(realce));
+            Afiar(cinza, nitidez, dpi);
             return cinza;
         }
 
@@ -408,12 +489,46 @@ public static class ProcessadorDeFolha
         return lut;
     });
 
-    private static Mat AplainarCor(Mat bgr)
+    /// Suave: branco em 250 (cinza claro não satura) e gama 1,1 (meios-tons um pouco mais escuros, o traço não "lava").
+    private static readonly Lazy<Mat> CurvaSuave = new(() => CriarCurva(i => 255 * Math.Pow(Math.Min(1.0, i / 250.0), 1.1)));
+
+    /// Forte: branco em 215 e preto esticado (abaixo de 40 vira 0).
+    private static readonly Lazy<Mat> CurvaForte = new(() => CriarCurva(i => (i - 40) * 255.0 / (215 - 40)));
+
+    private static Mat CriarCurva(Func<int, double> f)
+    {
+        var lut = new Mat(1, 256, MatType.CV_8UC1);
+        var v = new byte[256];
+        for (int i = 0; i < 256; i++) v[i] = (byte)Math.Clamp((int)Math.Round(f(i)), 0, 255);
+        Marshal.Copy(v, 0, lut.Data, 256);
+        return lut;
+    }
+
+    private static Mat Curva(RealceDaFolha realce) => realce switch
+    {
+        RealceDaFolha.Suave => CurvaSuave.Value,
+        RealceDaFolha.Forte => CurvaForte.Value,
+        _ => CurvaDeContraste.Value,
+    };
+
+    /// Máscara de desfoque no lugar: saída = (1 + a)·img − a·desfoque(σ). σ proporcional ao dpi final (≈ 0,5 px a cada
+    /// 100 dpi, mínimo 0,6) — o mesmo "raio físico" do traço em qualquer resolução.
+    private static void Afiar(Mat img, NitidezDaFolha nitidez, double dpi)
+    {
+        double a = nitidez switch { NitidezDaFolha.Suave => 0.6, NitidezDaFolha.Forte => 1.2, _ => 0 };
+        if (a <= 0) return;
+        double sigma = Math.Max(0.6, dpi / 200.0);
+        using var borrada = new Mat();
+        Cv2.GaussianBlur(img, borrada, new Size(0, 0), sigma);
+        Cv2.AddWeighted(img, 1 + a, borrada, -a, 0, img);
+    }
+
+    private static Mat AplainarCor(Mat bgr, Mat curva)
     {
         var canais = Cv2.Split(bgr);
         try
         {
-            foreach (var c in canais) AplainarSuave(c);
+            foreach (var c in canais) AplainarSuave(c, curva);
             var saida = new Mat();
             Cv2.Merge(canais, saida);
             return saida;
@@ -426,7 +541,7 @@ public static class ProcessadorDeFolha
 
     /// Um canal 8 bits, no lugar: ÷ superfície suave do papel (estimada numa cópia de ≤ 256 px, dilatada para tirar
     /// o texto) e curva de contraste.
-    private static void AplainarSuave(Mat canal)
+    private static void AplainarSuave(Mat canal, Mat curva)
     {
         double esc = Math.Min(1.0, 256.0 / Math.Max(canal.Width, canal.Height));
         using var pequeno = new Mat();
@@ -440,7 +555,7 @@ public static class ProcessadorDeFolha
         canal.ConvertTo(f, MatType.CV_32F);
         Cv2.Divide(f, supCheia, f, 255);
         f.ConvertTo(canal, MatType.CV_8U); // satura em 255
-        Cv2.LUT(canal, CurvaDeContraste.Value, canal);
+        Cv2.LUT(canal, curva, canal);
     }
 
     /// Superfície quadrática (1, x, y, x², xy, y²) por mínimos quadrados, com recorte iterativo: pontos abaixo de 90 %

@@ -111,6 +111,39 @@ public sealed class DialogoTesteDigitalizacaoTests : IDisposable
             Assert.Equal(PixelFormats.Bgr24, Assert.IsAssignableFrom<BitmapSource>(img.Source).Format);
             Assert.True(form.TemAlteracoes); // volta para a aba como alteração NÃO salva
 
+            // v2.21.0: Qualidade da imagem na própria janela + tamanho estimado da página codificada.
+            var tamanho = (TextBlock)d.FindName("LblTamanhoTeste");
+            Assert.True(tamanho.IsVisible);
+            Assert.Matches(@"^≈ \d+(,\d)? (KB|MB) por página \((JPEG|PNG)\)$", tamanho.Text);
+            // Revisão M1: o leitor de tela ouve o VALOR (o nome vem do texto), não um rótulo fixo.
+            Assert.Equal(tamanho.Text, System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(tamanho).GetName());
+            // Revisão M7: a dica do ajuste volta com mensagem vazia e fica sempre no bloco de qualidade (dica de contexto).
+            var dica = (TextBlock)d.FindName("LblDicaAjuste");
+            vm.Mensagem = "Teste salvo";
+            Escoar();
+            Assert.False(dica.IsVisible);
+            vm.Mensagem = "";
+            Escoar();
+            Assert.True(dica.IsVisible);
+            vm.Mensagem = null;
+            Escoar();
+            Assert.True(dica.IsVisible);
+            Assert.Equal(dica.Text, ((FrameworkElement)d.FindName("BlocoQualidade")).ToolTip);
+            long antes = vm.Resultado!.TamanhoBytes;
+            ((ComboBox)d.FindName("CmbCompressaoTeste")).SelectedValue = CompressaoDaPagina.SemPerdas;
+            ((ComboBox)d.FindName("CmbResolucaoTeste")).SelectedValue = 300;
+            Assert.Equal(CompressaoDaPagina.SemPerdas, form.Compressao);
+            Assert.Equal(300, form.ResolucaoFinal);
+            Bombear(vm.Trabalho);
+            BombearAte(() => !vm.Ocupado, "reprocessar com a qualidade nova");
+            Assert.Equal(1, cam.Fotos);
+            Assert.EndsWith("(PNG)", tamanho.Text);
+            Assert.True(vm.Resultado!.TamanhoBytes > antes, $"sem perdas a 300 dpi ({vm.Resultado.TamanhoBytes} B) devia pesar mais que antes ({antes} B)");
+            Assert.Equal(300, vm.Resultado.Dpi, 0.5);
+            foreach (var nome in new[] { "CmbResolucaoTeste", "CmbCompressaoTeste", "CmbRealceTeste", "CmbNitidezTeste" })
+                Assert.False(string.IsNullOrEmpty(AutomationProperties.GetName((ComboBox)d.FindName(nome))), nome);
+            ConferirLayout(d);
+
             d.Close();
             Bombear(d.Encerramento!);
             Assert.True(cam.Liberada);
@@ -230,7 +263,8 @@ public sealed class DialogoTesteDigitalizacaoTests : IDisposable
     {
         d.UpdateLayout();
         var root = (FrameworkElement)d.Content;
-        foreach (var nome in new[] { "BtnSalvarTeste", "BtnFechar", "BtnCapturarTeste", "CmbModoTeste", "CmbPapelTeste", "CmbGiroTeste" })
+        foreach (var nome in new[] { "BtnSalvarTeste", "BtnFechar", "BtnCapturarTeste", "CmbModoTeste", "CmbPapelTeste", "CmbGiroTeste",
+                     "CmbResolucaoTeste", "CmbCompressaoTeste", "CmbRealceTeste", "CmbNitidezTeste", "LblTamanhoTeste" })
         {
             var b = (FrameworkElement)d.FindName(nome);
             if (!b.IsVisible) continue;

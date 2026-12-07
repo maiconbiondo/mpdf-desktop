@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:mPdf.App.Views"
         xmlns:icons="clr-namespace:mPdf.App.Icons"
-        Title="Testar a Digitalização rápida" Height="600" Width="920" MinHeight="500" MinWidth="760"
+        Title="Testar a Digitalização rápida" Height="620" Width="920" MinHeight="500" MinWidth="760"
         WindowStartupLocation="CenterOwner" ResizeMode="CanResize" ShowInTaskbar="False" WindowStyle="None"
         AllowsTransparency="True" Background="Transparent" FontFamily="{DynamicResource Fonte.Inter}"
         AutomationProperties.Name="Testar a Digitalização rápida"
@@ -115,6 +115,26 @@
                     </Grid.ColumnDefinitions>
                     <TextBlock x:Name="LblMensagem" Text="{Binding Mensagem}" Style="{StaticResource MensagemRodape}" VerticalAlignment="Center"
                                Margin="4,0,12,0" AutomationProperties.LiveSetting="Polite"/>
+                    <!-- v2.21.0: a dica do ajuste fino mora aqui (sem mensagem) para a linha de seletores de qualidade caber no tamanho
+                         mínimo da janela. -->
+                    <TextBlock x:Name="LblDicaAjuste" VerticalAlignment="Center" Margin="4,0,12,0" FontSize="11"
+                               TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Cor.TextoSecundario}"
+                               ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
+                               Text="Mudou alguma opção? O resultado é refeito com a última captura. Use Salvar na aba Digitalização para guardar as opções.">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Mensagem}" Value="{x:Null}">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Mensagem}" Value="">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
                     <StackPanel Grid.Column="1" Orientation="Horizontal">
                         <Button x:Name="BtnSalvarTeste" Command="{Binding SalvarTesteCommand}" Margin="0,0,7,0" Padding="11,5" FontSize="12"
                                 Style="{StaticResource mPdf.Button.DialogNeutro}" AutomationProperties.Name="Salvar este teste"
@@ -132,7 +152,7 @@
             </Border>
 
             <!-- ░░ Ajuste fino: os MESMOS campos da aba (valores ainda não salvos) ░░ -->
-            <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource Cor.BordaSutil}" BorderThickness="0,0,0,1" Padding="18,10,18,10"
+            <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource Cor.BordaSutil}" BorderThickness="0,0,0,1" Padding="18,7,18,7"
                     DataContext="{Binding Formulario}">
                 <StackPanel>
                     <!-- Revisão M2: NÃO desabilitar durante a foto/o tratamento (o foco do teclado cairia do combo a cada
@@ -161,10 +181,46 @@
                                       SelectedValue="{Binding Giro}" AutomationProperties.Name="Girar a página"/>
                         </StackPanel>
                     </Grid>
-                    <TextBlock x:Name="LblAvisoGiroTeste" Text="{Binding AvisoGiro}" Style="{StaticResource Dica}" Margin="0,6,0,0"
+                    <!-- v2.21.0: Qualidade da imagem — o ajuste fino do tamanho × nitidez (o tamanho estimado sai no resultado). -->
+                    <!-- Revisão M7: a dica do ajuste fino também fica aqui, sempre ao alcance (o rodapé a esconde enquanto há mensagem). -->
+                    <Grid x:Name="BlocoQualidade" Margin="0,6,0,0"
+                          ToolTip="{Binding Text, ElementName=LblDicaAjuste}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="12"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="12"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="12"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="Resolução final (câmera)" Style="{StaticResource RotuloDoBloco}" TextTrimming="CharacterEllipsis"/>
+                            <ComboBox x:Name="CmbResolucaoTeste" Style="{StaticResource ComboAjuste}" ItemsSource="{Binding ResolucoesFinais}"
+                                      SelectedValue="{Binding ResolucaoFinal}" AutomationProperties.Name="Resolução final"
+                                      ToolTip="Só câmera. Mais dpi = arquivo maior; acima da resolução da câmera a página só é ampliada (não ganha detalhe)."/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="Compressão" Style="{StaticResource RotuloDoBloco}" TextTrimming="CharacterEllipsis"/>
+                            <ComboBox x:Name="CmbCompressaoTeste" Style="{StaticResource ComboAjuste}" ItemsSource="{Binding Compressoes}"
+                                      SelectedValue="{Binding Compressao}" AutomationProperties.Name="Compressão"
+                                      ToolTip="Vale para câmera e scanner. Preto e branco é sempre PNG de 1 bit."/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="4">
+                            <TextBlock Text="Realce (câmera)" Style="{StaticResource RotuloDoBloco}" TextTrimming="CharacterEllipsis"/>
+                            <ComboBox x:Name="CmbRealceTeste" Style="{StaticResource ComboAjuste}" ItemsSource="{Binding Realces}"
+                                      SelectedValue="{Binding Realce}" AutomationProperties.Name="Realce"
+                                      ToolTip="Suave preserva traços claros; Nenhum deixa a foto como veio. Não se aplica ao preto e branco."/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="6">
+                            <TextBlock Text="Nitidez (câmera)" Style="{StaticResource RotuloDoBloco}" TextTrimming="CharacterEllipsis"/>
+                            <ComboBox x:Name="CmbNitidezTeste" Style="{StaticResource ComboAjuste}" ItemsSource="{Binding Nitidezes}"
+                                      SelectedValue="{Binding Nitidez}" AutomationProperties.Name="Nitidez"
+                                      ToolTip="Não se aplica ao preto e branco."/>
+                        </StackPanel>
+                    </Grid>
+                    <TextBlock x:Name="LblAvisoGiroTeste" Text="{Binding AvisoGiro}" Style="{StaticResource Dica}" Margin="0,4,0,0"
                                Visibility="{Binding AvisoGiro, Converter={StaticResource TemValorVis}}"/>
-                    <TextBlock Style="{StaticResource Dica}" Margin="0,6,0,0" FontSize="11"
-                               Text="Mudou alguma opção? O resultado é refeito com a última captura. Use Salvar na aba Digitalização para guardar as opções."/>
                 </StackPanel>
             </Border>
 
@@ -179,7 +235,7 @@
                     <!-- Câmera ao vivo com o contorno da folha -->
                     <DockPanel x:Name="PainelCameraTeste" Visibility="{Binding Estado, Converter={StaticResource EstadoVis}, ConverterParameter=Camera}">
                         <TextBlock DockPanel.Dock="Top" Text="Câmera ao vivo" Style="{StaticResource RotuloDoBloco}"/>
-                        <Grid DockPanel.Dock="Bottom" Margin="0,10,0,0">
+                        <Grid DockPanel.Dock="Bottom" Margin="0,8,0,0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
@@ -247,7 +303,11 @@
                     <DockPanel Margin="14,12,14,12">
                         <TextBlock DockPanel.Dock="Top" Text="Resultado do teste (como vai para o PDF)" Style="{StaticResource RotuloDoBloco}"/>
                         <TextBlock x:Name="LblResultado" DockPanel.Dock="Bottom" Text="{Binding TextoDoResultado}" Style="{StaticResource Dica}"
-                                   Margin="0,10,0,0" Visibility="{Binding TextoDoResultado, Converter={StaticResource TemValorVis}}"/>
+                                   Margin="0,4,0,0" Visibility="{Binding TextoDoResultado, Converter={StaticResource TemValorVis}}"/>
+                        <!-- v2.21.0: tamanho estimado da página codificada (o que a Compressão/Resolução custam). -->
+                        <TextBlock x:Name="LblTamanhoTeste" DockPanel.Dock="Bottom" Text="{Binding TextoDoTamanho}" FontSize="12.5" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource Cor.TextoPrimario}" Margin="0,10,0,0" AutomationProperties.LiveSetting="Polite"
+                                   Visibility="{Binding TextoDoTamanho, Converter={StaticResource TemValorVis}}"/>
                         <Grid>
                             <TextBlock x:Name="LblSemResultado" Style="{StaticResource Dica}" TextAlignment="Center" VerticalAlignment="Center"
                                        HorizontalAlignment="Center" MaxWidth="280"

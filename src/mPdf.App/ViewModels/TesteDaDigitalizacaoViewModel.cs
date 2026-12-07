@@ -23,7 +23,16 @@ public enum EstadoDoTeste
 }
 
 /// A imagem que vai para o PDF (a mesma montagem da Digitalização rápida) + o que dá para dizer dela.
-public sealed record ResultadoDoTeste(BitmapSource? Imagem, double Dpi, int LarguraPx, int AlturaPx, int GiroAutomatico);
+/// v2.21.0: `TamanhoBytes`/`Formato` = a página codificada (o tamanho estimado por página do ajuste fino).
+public sealed record ResultadoDoTeste(BitmapSource? Imagem, double Dpi, int LarguraPx, int AlturaPx, int GiroAutomatico,
+    long TamanhoBytes = 0, FormatoDaImagem? Formato = null, double DpiNativo = 0)
+{
+    /// v2.21.0 (revisão I2): a resolução final mudou o dpi (ampliou ou reduziu a folha da câmera).
+    public bool Reamostrada => DpiNativo > 0 && Math.Abs(DpiNativo - Dpi) >= 0.5;
+
+    /// O detalhe real: o menor entre o dpi final e o da câmera (ampliar não cria detalhe).
+    public double DpiEfetivo => DpiNativo > 0 ? Math.Min(Dpi, DpiNativo) : Dpi;
+}
 
 /// T7: "Testar agora" com PRÉVIA para o ajuste fino (pedido do teste real: "um preview da câmera ou da imagem captada").
 /// Câmera: prévia ao vivo (o mesmo <see cref="PintorDePrevia"/> do diálogo) com o contorno da folha detectada
@@ -156,7 +165,7 @@ public sealed partial class TesteDaDigitalizacaoViewModel : ObservableObject
     [ObservableProperty] private string textoDaFolhaAoVivo = "Procurando a folha…";
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(TemResultado), nameof(SemResultado), nameof(PodeSalvar), nameof(TextoDoResultado))]
+    [NotifyPropertyChangedFor(nameof(TemResultado), nameof(SemResultado), nameof(PodeSalvar), nameof(TextoDoResultado), nameof(TextoDoTamanho))]
     [NotifyCanExecuteChangedFor(nameof(SalvarTesteCommand))]
     private ResultadoDoTeste? resultado;
 
@@ -186,7 +195,9 @@ public sealed partial class TesteDaDigitalizacaoViewModel : ObservableObject
             var partes = new List<string>();
             if (r.Dpi > 0)
             {
-                partes.Add($"≈ {r.Dpi.ToString("0", PtBr)} dpi");
+                partes.Add(r.Reamostrada
+                    ? $"≈ {r.DpiNativo.ToString("0", PtBr)} dpi da câmera → {r.Dpi.ToString("0", PtBr)} dpi"
+                    : $"≈ {r.Dpi.ToString("0", PtBr)} dpi");
                 partes.Add($"{(r.LarguraPx / r.Dpi * 2.54).ToString("0.0", PtBr)} × {(r.AlturaPx / r.Dpi * 2.54).ToString("0.0", PtBr)} cm");
             }
             if (BordaDaCaptura is { } b) partes.Add(b ? "folha encontrada" : "borda não encontrada — imagem inteira");
@@ -197,10 +208,15 @@ public sealed partial class TesteDaDigitalizacaoViewModel : ObservableObject
             }
             else if (cfg.Ocr)
                 partes.Add(r.GiroAutomatico == 0 ? "orientação pelo texto: sem giro" : "girada pelo texto: " + RotuloDoGiro(r.GiroAutomatico));
-            if (cfg.Ocr && r.Dpi > 0 && r.Dpi < ProcessadorDeFolha.DpiMinimoParaOcr) partes.Add("resolução baixa — o OCR pode falhar");
+            if (cfg.Ocr && r.Dpi > 0 && r.DpiEfetivo < ProcessadorDeFolha.DpiMinimoParaOcr) partes.Add("resolução baixa — o OCR pode falhar");
             return string.Join(" · ", partes);
         }
     }
+
+    /// v2.21.0: "≈ 450 KB por página (JPEG)" — o tamanho da página codificada com a Compressão/Resolução atuais.
+    public string? TextoDoTamanho => Resultado is { TamanhoBytes: > 0 } r
+        ? $"{QualidadeDaImagem.TextoDoTamanho(r.TamanhoBytes)} por página{(r.Formato is { } f ? $" ({(f == FormatoDaImagem.Jpeg ? "JPEG" : f.ToString().ToUpperInvariant())})" : "")}"
+        : null;
 
     private static string RotuloDoGiro(int graus) => (((graus % 360) + 360) % 360) switch
     {
@@ -418,9 +434,16 @@ public sealed partial class TesteDaDigitalizacaoViewModel : ObservableObject
     private void Formulario_PropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(ConfiguracoesDigitalizacaoViewModel.Modo) or nameof(ConfiguracoesDigitalizacaoViewModel.Papel)
-            or nameof(ConfiguracoesDigitalizacaoViewModel.Giro) or nameof(ConfiguracoesDigitalizacaoViewModel.Ocr))
+            or nameof(ConfiguracoesDigitalizacaoViewModel.Giro) or nameof(ConfiguracoesDigitalizacaoViewModel.Ocr)
+            or nameof(ConfiguracoesDigitalizacaoViewModel.ResolucaoFinal) or nameof(ConfiguracoesDigitalizacaoViewModel.Realce)
+            or nameof(ConfiguracoesDigitalizacaoViewModel.Nitidez) or nameof(ConfiguracoesDigitalizacaoViewModel.Compressao))
         {
             if (_ultima is null || _encerrado) return;
+            // Revisão M6: no scanner só a Compressão vale (resolução final, realce e nitidez são da câmera) — mexer
+            // neles daria um resultado idêntico, e com OCR ainda rodaria a orientação de novo.
+            if (_ultima.Fonte == TipoDeFonte.Scanner && e.PropertyName is nameof(ConfiguracoesDigitalizacaoViewModel.ResolucaoFinal)
+                    or nameof(ConfiguracoesDigitalizacaoViewModel.Realce) or nameof(ConfiguracoesDigitalizacaoViewModel.Nitidez))
+                return;
             if (_emOperacao) { _reprocessarDepois = true; return; }
             Acompanhar(ReprocessarAsync());
         }
@@ -486,7 +509,8 @@ public sealed partial class TesteDaDigitalizacaoViewModel : ObservableObject
             ct.ThrowIfCancellationRequested();
             var imagem = ImagensDaDigitalizacao.DaCaptura(new PaginaCapturada(codificada.Imagem, codificada.Formato, codificada.Dpi,
                 codificada.Dpi, codificada.Largura, codificada.Altura, captura.Fonte));
-            return new ResultadoDoTeste(imagem, codificada.Dpi, codificada.Largura, codificada.Altura, anotador?.Giro ?? 0);
+            return new ResultadoDoTeste(imagem, codificada.Dpi, codificada.Largura, codificada.Altura, anotador?.Giro ?? 0,
+                codificada.Imagem.LongLength, codificada.Formato, codificada.DpiNativo);
         }
         finally
         {
