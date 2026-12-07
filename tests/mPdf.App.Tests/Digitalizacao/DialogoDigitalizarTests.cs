@@ -313,6 +313,30 @@ public sealed class DialogoDigitalizarTests : IDisposable
         finally { d.Close(); }
     });
 
+    // Padrão novo (Alta / Suave / Suave): quem escolheu os valores ANTIGOS (Normal / Nenhuma / Normal) está fora do
+    // padrão agora — a seção abre sozinha e mostra a escolha dele; config sem os campos = padrão = seção recolhida.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Secao_AbreSozinha_SoForaDoPadraoNovo(bool escolhaAntiga) => Sta(() =>
+    {
+        new AppConfig(_dir).DigitalizacaoManual = escolhaAntiga
+            ? new OpcoesDigitalizacaoManual(Realce: "Normal", Nitidez: "Nenhuma", Compressao: "Normal")
+            : new OpcoesDigitalizacaoManual();
+        var m = new Montagem();
+        m.Catalogo.Dispositivos.Add(CatalogoFake.Cam());
+        var d = Criar(m, "Claro");
+        try
+        {
+            Bombear(d.ViewModel.IniciarAsync());
+            Escoar();
+            Assert.Equal(escolhaAntiga, d.TglQualidade.IsChecked);
+            Assert.Equal(escolhaAntiga ? RealceDaFolha.Normal : RealceDaFolha.Suave, d.ViewModel.Realce);
+            Assert.Equal(escolhaAntiga ? CompressaoDaPagina.Normal : CompressaoDaPagina.Alta, d.ViewModel.Compressao);
+        }
+        finally { d.Close(); }
+    });
+
     [Fact] // Tarefa 6 (achado da T5): o ícone do cabeçalho é a MESMA câmera do botão da barra, não "scan".
     public void Cabecalho_UsaOIconeDaCameraDaBarra() => Sta(() =>
     {

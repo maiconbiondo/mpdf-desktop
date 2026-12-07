@@ -126,10 +126,10 @@ public sealed partial class ConfiguracoesDigitalizacaoViewModel : ObservableObje
     [ObservableProperty] private string pasta = "";
 
     // v2.21.0: resolução final (câmera; 0 = Original), realce, nitidez (câmera) e compressão (câmera e scanner).
-    [ObservableProperty] private int resolucaoFinal;
-    [ObservableProperty] private RealceDaFolha realce = RealceDaFolha.Normal;
-    [ObservableProperty] private NitidezDaFolha nitidez;
-    [ObservableProperty] private CompressaoDaPagina compressao = CompressaoDaPagina.Normal;
+    [ObservableProperty] private int resolucaoFinal = QualidadeDaImagem.Padrao.Resolucao;
+    [ObservableProperty] private RealceDaFolha realce = QualidadeDaImagem.Padrao.Realce;
+    [ObservableProperty] private NitidezDaFolha nitidez = QualidadeDaImagem.Padrao.Nitidez;
+    [ObservableProperty] private CompressaoDaPagina compressao = QualidadeDaImagem.Padrao.Compressao;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Exemplo))]

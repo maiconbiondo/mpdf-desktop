@@ -83,7 +83,7 @@ public sealed class TesteDaDigitalizacaoTests : IDisposable
     }
 
     /// PNG de tamanho diferente para cada compressão (revisão M5: o tamanho mostrado tem de vir da página RECODIFICADA).
-    private static byte[] PngDa(CompressaoDaPagina c) => c == CompressaoDaPagina.Normal ? Png : MiniPng(40 + 40 * (int)c);
+    private static byte[] PngDa(CompressaoDaPagina c) => c == QualidadeDaImagem.Padrao.Compressao ? Png : MiniPng(40 + 40 * (int)c);
 
     /// Quando não nulo, o preparo falso devolve esta página (para o dpi nativo/final).
     private PaginaCodificada? _saidaDoPreparo;
@@ -681,18 +681,18 @@ public sealed class TesteDaDigitalizacaoTests : IDisposable
 
         form.ResolucaoFinal = 300;
         await vm.Trabalho;
-        form.Realce = RealceDaFolha.Suave;
+        form.Realce = RealceDaFolha.Forte;
         await vm.Trabalho;
         form.Nitidez = NitidezDaFolha.Forte;
         await vm.Trabalho;
-        form.Compressao = CompressaoDaPagina.Alta;
+        form.Compressao = CompressaoDaPagina.Economica;
         await vm.Trabalho;
 
         Assert.Equal(1, _catalogo.UltimaCamera.Fotos);
         Assert.Equal(5, _preparos.Count);
         var o = _preparos[^1].Pagina.Opcoes;
-        Assert.Equal((300, RealceDaFolha.Suave, NitidezDaFolha.Forte, CompressaoDaPagina.Alta), (o.Resolucao, o.Realce, o.Nitidez, o.Compressao));
-        Assert.Equal(PngDa(CompressaoDaPagina.Alta).Length, vm.Resultado!.TamanhoBytes);
+        Assert.Equal((300, RealceDaFolha.Forte, NitidezDaFolha.Forte, CompressaoDaPagina.Economica), (o.Resolucao, o.Realce, o.Nitidez, o.Compressao));
+        Assert.Equal(PngDa(CompressaoDaPagina.Economica).Length, vm.Resultado!.TamanhoBytes);
         Assert.NotEqual(Png.Length, vm.Resultado.TamanhoBytes);
         Assert.Contains("KB por página", vm.TextoDoTamanho);
         await vm.EncerrarAsync();

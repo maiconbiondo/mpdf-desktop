@@ -345,13 +345,13 @@ public sealed partial class DigitalizarViewModel : ObservableObject
     // v2.21.0 "Qualidade da imagem": valem para as PRÓXIMAS capturas; a página selecionada só muda com "Aplicar à
     // página" (reprocessar a cada troca desabilitaria o painel de opções e o foco do teclado cairia do combo).
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(Qualidade), nameof(PodeAplicarQualidade))] [NotifyCanExecuteChangedFor(nameof(AplicarQualidadeCommand))]
-    private int resolucaoFinal;
+    private int resolucaoFinal = QualidadeDaImagem.Padrao.Resolucao;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(Qualidade), nameof(PodeAplicarQualidade))] [NotifyCanExecuteChangedFor(nameof(AplicarQualidadeCommand))]
-    private RealceDaFolha realce = RealceDaFolha.Normal;
+    private RealceDaFolha realce = QualidadeDaImagem.Padrao.Realce;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(Qualidade), nameof(PodeAplicarQualidade))] [NotifyCanExecuteChangedFor(nameof(AplicarQualidadeCommand))]
-    private NitidezDaFolha nitidez;
+    private NitidezDaFolha nitidez = QualidadeDaImagem.Padrao.Nitidez;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(Qualidade), nameof(PodeAplicarQualidade))] [NotifyCanExecuteChangedFor(nameof(AplicarQualidadeCommand))]
-    private CompressaoDaPagina compressao = CompressaoDaPagina.Normal;
+    private CompressaoDaPagina compressao = QualidadeDaImagem.Padrao.Compressao;
 
     public IReadOnlyList<OpcaoDoDigitalizar<int>> ResolucoesFinais => OpcoesDeQualidade.Resolucoes;
     public IReadOnlyList<OpcaoDoDigitalizar<RealceDaFolha>> Realces => OpcoesDeQualidade.Realces;

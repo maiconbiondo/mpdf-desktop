@@ -239,10 +239,10 @@ public sealed class ConfiguracoesDigitalizacaoTests : IDisposable
 
     // v2.21.0 "Qualidade da imagem": 4 opções novas, padrão = v2.20.0; salvam/descartam como as outras.
     [Fact]
-    public async Task Qualidade_PadraoDaV2_20_SalvaEDescarta()
+    public async Task Qualidade_PadraoOriginalAltaSuaveSuave_SalvaEDescarta()
     {
         var vm = Vm();
-        Assert.Equal((0, RealceDaFolha.Normal, NitidezDaFolha.Nenhuma, CompressaoDaPagina.Normal), (vm.ResolucaoFinal, vm.Realce, vm.Nitidez, vm.Compressao));
+        Assert.Equal((0, RealceDaFolha.Suave, NitidezDaFolha.Suave, CompressaoDaPagina.Alta), (vm.ResolucaoFinal, vm.Realce, vm.Nitidez, vm.Compressao));
         Assert.Same(OpcoesDeQualidade.Resolucoes, vm.ResolucoesFinais);
         Assert.Same(OpcoesDeQualidade.Realces, vm.Realces);
         Assert.Same(OpcoesDeQualidade.Nitidezes, vm.Nitidezes);
@@ -256,16 +256,16 @@ public sealed class ConfiguracoesDigitalizacaoTests : IDisposable
         Assert.False(vm.TemAlteracoes);
 
         vm.ResolucaoFinal = 600;
-        vm.Realce = RealceDaFolha.Suave;
+        vm.Realce = RealceDaFolha.Normal;   // o realce da v2.20.0, escolhido de propósito: gravado por extenso
         vm.Nitidez = NitidezDaFolha.Forte;
         vm.Compressao = CompressaoDaPagina.SemPerdas;
-        Assert.Equal(new QualidadeDaImagem(600, RealceDaFolha.Suave, NitidezDaFolha.Forte, CompressaoDaPagina.SemPerdas), vm.Montar().Qualidade);
+        Assert.Equal(new QualidadeDaImagem(600, RealceDaFolha.Normal, NitidezDaFolha.Forte, CompressaoDaPagina.SemPerdas), vm.Montar().Qualidade);
         Assert.True(await vm.SalvarAsync());
         var o = new AppConfig(_dir).DigitalizacaoRapida;
-        Assert.Equal(((int?)600, "Suave", "Forte", "SemPerdas"), (o.Resolucao, o.Realce, o.Nitidez, o.Compressao));
+        Assert.Equal(((int?)600, "Normal", "Forte", "SemPerdas"), (o.Resolucao, o.Realce, o.Nitidez, o.Compressao));
         Assert.Equal(ConfigRapida.PastaPadrao, ConfigRapida.De(o).Pasta);
         var reaberta = Vm();
-        Assert.Equal((600, RealceDaFolha.Suave, NitidezDaFolha.Forte, CompressaoDaPagina.SemPerdas),
+        Assert.Equal((600, RealceDaFolha.Normal, NitidezDaFolha.Forte, CompressaoDaPagina.SemPerdas),
             (reaberta.ResolucaoFinal, reaberta.Realce, reaberta.Nitidez, reaberta.Compressao));
         Assert.False(reaberta.TemAlteracoes);
     }

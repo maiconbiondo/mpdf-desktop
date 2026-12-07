@@ -97,16 +97,16 @@ public sealed class ConfiguracoesDigitalizacaoDialogTests : IDisposable
             Assert.Equal("Automático (pelo texto — precisa do OCR)",
                 ((OpcaoDoDigitalizar<GiroDaPagina>)((ComboBox)d.FindName("CmbGiroRapido")).SelectedItem).Rotulo);
             Assert.False(((Button)d.FindName("SalvarDigitalizacaoButton")).IsEnabled);   // nada alterado
-            // v2.21.0 "Qualidade da imagem": padrões da v2.20.0 selecionados, com nome para o leitor de tela.
+            // "Qualidade da imagem": o padrão (Original / Alta / Suave / Suave) selecionado, com nome para o leitor de tela.
             Assert.Equal("Original (a da câmera)", ((OpcaoDoDigitalizar<int>)((ComboBox)d.FindName("CmbResolucaoFinalRapida")).SelectedItem).Rotulo);
-            Assert.Equal("Normal", ((OpcaoDoDigitalizar<CompressaoDaPagina>)((ComboBox)d.FindName("CmbCompressaoRapida")).SelectedItem).Rotulo);
-            Assert.Equal("Normal", ((OpcaoDoDigitalizar<RealceDaFolha>)((ComboBox)d.FindName("CmbRealceRapido")).SelectedItem).Rotulo);
-            Assert.Equal("Nenhuma", ((OpcaoDoDigitalizar<NitidezDaFolha>)((ComboBox)d.FindName("CmbNitidezRapida")).SelectedItem).Rotulo);
+            Assert.Equal("Alta (mais detalhe)", ((OpcaoDoDigitalizar<CompressaoDaPagina>)((ComboBox)d.FindName("CmbCompressaoRapida")).SelectedItem).Rotulo);
+            Assert.Equal("Suave", ((OpcaoDoDigitalizar<RealceDaFolha>)((ComboBox)d.FindName("CmbRealceRapido")).SelectedItem).Rotulo);
+            Assert.Equal("Suave", ((OpcaoDoDigitalizar<NitidezDaFolha>)((ComboBox)d.FindName("CmbNitidezRapida")).SelectedItem).Rotulo);
             foreach (var (nome, rotulo) in new[] { ("CmbResolucaoFinalRapida", "Resolução final"), ("CmbCompressaoRapida", "Compressão"),
                          ("CmbRealceRapido", "Realce"), ("CmbNitidezRapida", "Nitidez") })
                 Assert.Equal(rotulo, AutomationProperties.GetName((ComboBox)d.FindName(nome)));
-            ((ComboBox)d.FindName("CmbCompressaoRapida")).SelectedValue = CompressaoDaPagina.Alta;
-            Assert.Equal(CompressaoDaPagina.Alta, vm.Digitalizacao.Compressao);
+            ((ComboBox)d.FindName("CmbCompressaoRapida")).SelectedValue = CompressaoDaPagina.Economica;
+            Assert.Equal(CompressaoDaPagina.Economica, vm.Digitalizacao.Compressao);
             Assert.True(((Button)d.FindName("SalvarDigitalizacaoButton")).IsEnabled);
             vm.Digitalizacao.Descartar();
             Escoar();

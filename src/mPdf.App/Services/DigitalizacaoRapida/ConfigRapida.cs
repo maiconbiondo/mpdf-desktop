@@ -44,7 +44,7 @@ public sealed record ConfigRapida(
 {
     public const string PadraoNomePadrao = "Digitalização {data} {hora}";
 
-    /// v2.21.0: resolução final, realce, nitidez e compressão (padrão = v2.20.0). Propriedade `init` (não posicional)
+    /// v2.21.0: resolução final, realce, nitidez e compressão (padrão = `QualidadeDaImagem.Padrao`). Propriedade `init` (não posicional)
     /// para nenhum construtor existente quebrar; entra na igualdade do record (o "Salvar" da aba vê a alteração).
     public QualidadeDaImagem Qualidade { get; init => field = value ?? QualidadeDaImagem.Padrao; } = QualidadeDaImagem.Padrao;
 

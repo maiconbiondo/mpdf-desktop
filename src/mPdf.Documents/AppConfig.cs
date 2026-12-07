@@ -31,7 +31,8 @@ public enum PosicaoMenuAnotacao
 /// assembly não pode referenciar), então os campos são texto/número: `Origem` = Vidro/Alimentador/
 /// AlimentadorFrenteEVerso, `Modo` = Colorido/TonsDeCinza/PretoEBranco, `Papel` = A4/Carta/Oficio (null =
 /// Automático), `Dpi` 0 = padrão do modo. Um valor que o App não reconhece cai no padrão (nunca lança).
-/// Qualidade da imagem (v2.21.0, no FIM com default null = o comportamento da v2.20.0): `Resolucao` = dpi final da
+/// Qualidade da imagem (v2.21.0, no FIM com default null = o padrão do App, Original/Suave/Suave/Alta; o valor da
+/// v2.20.0 escolhido de propósito é gravado por extenso): `Resolucao` = dpi final da
 /// câmera (200/300/400/600; null = Original), `Realce` = Nenhum/Suave/Normal/Forte, `Nitidez` = Nenhuma/Suave/Forte,
 /// `Compressao` = Economica/Normal/Alta/SemPerdas.
 public sealed record OpcoesDigitalizacaoManual(

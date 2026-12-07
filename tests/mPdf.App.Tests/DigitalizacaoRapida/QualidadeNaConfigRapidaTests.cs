@@ -14,19 +14,41 @@ public sealed class QualidadeNaConfigRapidaTests : IDisposable
 
     public void Dispose() { try { Directory.Delete(_dir, true); } catch { } }
 
+    /// Padrão novo (pós-v2.21.0, a combinação aprovada no uso real): Original, Compressão Alta, Realce Suave, Nitidez
+    /// Suave. Config sem os campos (null) = o padrão novo — inclusive um config antigo, de propósito.
     [Fact]
-    public void Padroes_SaoOsDaV2_20_EGravamNulo()
+    public void Padroes_OriginalAltaSuaveSuave_EGravamNulo()
     {
         var c = ConfigRapida.De(new OpcoesDigitalizacaoRapida());
         Assert.Equal(QualidadeDaImagem.Padrao, c.Qualidade);
         Assert.Equal(0, c.Qualidade.Resolucao);
-        Assert.Equal(RealceDaFolha.Normal, c.Qualidade.Realce);
-        Assert.Equal(NitidezDaFolha.Nenhuma, c.Qualidade.Nitidez);
-        Assert.Equal(CompressaoDaPagina.Normal, c.Qualidade.Compressao);
+        Assert.Equal(RealceDaFolha.Suave, c.Qualidade.Realce);
+        Assert.Equal(NitidezDaFolha.Suave, c.Qualidade.Nitidez);
+        Assert.Equal(CompressaoDaPagina.Alta, c.Qualidade.Compressao);
         Assert.Equal(new OpcoesDigitalizacaoRapida(), c.ParaOpcoes());
-        // ParaMontar com os padrões = a mesma OpcoesDaFolha de antes
+        // ParaMontar com os padrões leva o padrão novo à folha (a bandeja e o Lote tratam assim).
         var cap = new PaginaCapturada([1], FormatoDaImagem.Jpeg, 0, 0, 1, 1, TipoDeFonte.Camera);
-        Assert.Equal(new OpcoesDaFolha(ModoDeCor.TonsDeCinza, 0, null, null), c.ParaMontar(cap).Opcoes);
+        Assert.Equal(new OpcoesDaFolha(ModoDeCor.TonsDeCinza, 0, null, null, 0, RealceDaFolha.Suave, NitidezDaFolha.Suave,
+            CompressaoDaPagina.Alta), c.ParaMontar(cap).Opcoes);
+    }
+
+    /// Quem escolheu de propósito os valores da v2.20.0 (Normal / Nenhuma / Normal) continua com eles: são gravados
+    /// por extenso e voltam iguais.
+    [Fact]
+    public void EscolhaExplicitaDosValoresAntigos_EGravada_ESobreviveAIdaEVolta()
+    {
+        var antiga = new QualidadeDaImagem(0, RealceDaFolha.Normal, NitidezDaFolha.Nenhuma, CompressaoDaPagina.Normal);
+        Assert.NotEqual(QualidadeDaImagem.Padrao, antiga);
+        Assert.Equal(((int?)null, "Normal", "Nenhuma", "Normal"), antiga.ParaTexto());
+        var c = ConfigRapida.Padrao with { Qualidade = antiga };
+        new AppConfig(_dir).DigitalizacaoRapida = c.ParaOpcoes();
+        var o = new AppConfig(_dir).DigitalizacaoRapida;
+        Assert.Equal(((int?)null, "Normal", "Nenhuma", "Normal"), (o.Resolucao, o.Realce, o.Nitidez, o.Compressao));
+        Assert.Equal(antiga, ConfigRapida.De(o).Qualidade);
+
+        new AppConfig(_dir).DigitalizacaoManual = new OpcoesDigitalizacaoManual(Resolucao: null, Realce: "Normal", Nitidez: "Nenhuma", Compressao: "Normal");
+        var m = new AppConfig(_dir).DigitalizacaoManual;
+        Assert.Equal(antiga, QualidadeDaImagem.De(m.Resolucao, m.Realce, m.Nitidez, m.Compressao));
     }
 
     [Theory]
@@ -34,6 +56,7 @@ public sealed class QualidadeNaConfigRapidaTests : IDisposable
     [InlineData(300, "Suave", "Forte", "Alta")]
     [InlineData(400, "Forte", "Nenhuma", "SemPerdas")]
     [InlineData(600, "Normal", "Suave", "Normal")]
+    [InlineData(0, "Normal", "Nenhuma", "Normal")]
     public void IdaEVolta_PeloAppConfig_CadaCampo(int resolucao, string realce, string nitidez, string compressao)
     {
         var q = new QualidadeDaImagem(resolucao, Enum.Parse<RealceDaFolha>(realce), Enum.Parse<NitidezDaFolha>(nitidez),
@@ -55,7 +78,7 @@ public sealed class QualidadeNaConfigRapidaTests : IDisposable
     {
         var c = ConfigRapida.Padrao with { Qualidade = null! };
         Assert.Equal(QualidadeDaImagem.Padrao, c.Qualidade);
-        Assert.Equal(new OpcoesDaFolha(ModoDeCor.TonsDeCinza, 0, null, null), c.ParaMontar(FolhaSinteticaMinima()).Opcoes);
+        Assert.Equal(QualidadeDaImagem.Padrao.Aplicar(new OpcoesDaFolha(ModoDeCor.TonsDeCinza, 0, null, null)), c.ParaMontar(FolhaSinteticaMinima()).Opcoes);
     }
 
     private static PaginaCapturada FolhaSinteticaMinima() =>
@@ -75,9 +98,11 @@ public sealed class QualidadeNaConfigRapidaTests : IDisposable
     [Fact]
     public void Manual_DeEParaTexto()
     {
-        var q = QualidadeDaImagem.De(300, "suave", "Forte", "SemPerdas");
-        Assert.Equal(new QualidadeDaImagem(300, RealceDaFolha.Suave, NitidezDaFolha.Forte, CompressaoDaPagina.SemPerdas), q);
-        Assert.Equal((300, "Suave", "Forte", "SemPerdas"), q.ParaTexto());
+        var q = QualidadeDaImagem.De(300, "forte", "Forte", "SemPerdas");
+        Assert.Equal(new QualidadeDaImagem(300, RealceDaFolha.Forte, NitidezDaFolha.Forte, CompressaoDaPagina.SemPerdas), q);
+        Assert.Equal((300, "Forte", "Forte", "SemPerdas"), q.ParaTexto());
+        // Campo a campo: o valor do padrão grava null, qualquer outro por extenso.
+        Assert.Equal(((int?)null, (string?)null, "Forte", (string?)null), (QualidadeDaImagem.Padrao with { Nitidez = NitidezDaFolha.Forte }).ParaTexto());
         Assert.Equal(((int?)null, (string?)null, (string?)null, (string?)null), QualidadeDaImagem.Padrao.ParaTexto());
         Assert.Equal(QualidadeDaImagem.Padrao, QualidadeDaImagem.De(null, null, null, null));
     }
@@ -96,7 +121,10 @@ public sealed class QualidadeNaConfigRapidaTests : IDisposable
     public void OpcoesDosSeletores_TemRotulosPtBr_EOPadraoEmCadaLista()
     {
         Assert.Equal([0, 200, 300, 400, 600], OpcoesDeQualidade.Resolucoes.Select(o => o.Valor));
-        Assert.Contains(OpcoesDeQualidade.Realces, o => o.Valor == RealceDaFolha.Normal);
+        Assert.Contains(OpcoesDeQualidade.Realces, o => o.Valor == QualidadeDaImagem.Padrao.Realce);
+        Assert.Contains(OpcoesDeQualidade.Nitidezes, o => o.Valor == QualidadeDaImagem.Padrao.Nitidez);
+        Assert.Contains(OpcoesDeQualidade.Compressoes, o => o.Valor == QualidadeDaImagem.Padrao.Compressao);
+        Assert.Contains(OpcoesDeQualidade.Realces, o => o.Valor == RealceDaFolha.Normal); // a escolha antiga continua na lista
         Assert.Contains(OpcoesDeQualidade.Nitidezes, o => o.Valor == NitidezDaFolha.Nenhuma);
         Assert.Contains(OpcoesDeQualidade.Compressoes, o => o.Valor == CompressaoDaPagina.Normal);
         Assert.Equal(4, OpcoesDeQualidade.Realces.Count);

@@ -1102,7 +1102,7 @@ public sealed class DigitalizarViewModelTests : IDisposable
     public async Task Qualidade_VaiParaAProximaCaptura_EParaAMontagem_ComTamanhoEstimado()
     {
         var vm = await ComCamera();
-        Assert.Equal((0, RealceDaFolha.Normal, NitidezDaFolha.Nenhuma, CompressaoDaPagina.Normal), (vm.ResolucaoFinal, vm.Realce, vm.Nitidez, vm.Compressao));
+        Assert.Equal((0, RealceDaFolha.Suave, NitidezDaFolha.Suave, CompressaoDaPagina.Alta), (vm.ResolucaoFinal, vm.Realce, vm.Nitidez, vm.Compressao));
         Assert.Same(OpcoesDeQualidade.Compressoes, vm.Compressoes);
         vm.ResolucaoFinal = 300;
         vm.Realce = RealceDaFolha.Suave;
@@ -1259,7 +1259,7 @@ public sealed class DigitalizarViewModelTests : IDisposable
         vm.Selecionada = vm.Paginas[0];
         await vm.Estimativas;
         Assert.Equal(2, proc.CodificacoesDoScanner);
-        Assert.Equal(1100, vm.Paginas[0].TamanhoEstimado); // Normal
+        Assert.Equal(2100, vm.Paginas[0].TamanhoEstimado); // Alta (o padrão)
         vm.Selecionada = vm.Paginas[2];
         await vm.Estimativas;
         Assert.Equal(2, proc.CodificacoesDoScanner);
@@ -1270,11 +1270,11 @@ public sealed class DigitalizarViewModelTests : IDisposable
         await vm.Estimativas;
         Assert.Equal(3, proc.CodificacoesDoScanner);
         Assert.Equal(3100, vm.Paginas[2].TamanhoEstimado);
-        vm.Compressao = CompressaoDaPagina.Normal;
+        vm.Compressao = CompressaoDaPagina.Alta;
         await vm.AplicarQualidadeCommand.ExecuteAsync(null);
         await vm.Estimativas;
         Assert.Equal(3, proc.CodificacoesDoScanner);
-        Assert.Equal(1100, vm.Paginas[2].TamanhoEstimado);
+        Assert.Equal(2100, vm.Paginas[2].TamanhoEstimado);
     }
 
     /// Revisão I2: ampliada pela Resolução final, a página mostra o dpi da câmera e o final, e o aviso de OCR segue o da
@@ -1322,7 +1322,7 @@ public sealed class DigitalizarViewModelTests : IDisposable
         scan.Realce = RealceDaFolha.Nenhum;
         scan.Nitidez = NitidezDaFolha.Suave;
         Assert.False(scan.PodeAplicarQualidade);
-        scan.Compressao = CompressaoDaPagina.Alta;
+        scan.Compressao = CompressaoDaPagina.SemPerdas;
         Assert.True(scan.PodeAplicarQualidade);
     }
 
@@ -1336,11 +1336,36 @@ public sealed class DigitalizarViewModelTests : IDisposable
         IReadOnlyList<PontoDaFolha> arrastados = [new(5, 4), new(35, 4), new(35, 26), new(5, 26)];
         p.CantosEmEdicao = arrastados;
         Assert.True(p.RecorteAlterado);
-        vm.Compressao = CompressaoDaPagina.Alta;
+        vm.Compressao = CompressaoDaPagina.SemPerdas;
         await vm.AplicarQualidadeCommand.ExecuteAsync(null);
         Assert.Equal(arrastados, _proc.Processamentos[^1].CantosManuais);
         Assert.Equal(arrastados, p.CantosManuais);
         Assert.False(p.RecorteAlterado);
+    }
+
+    /// Padrão novo (Original / Alta / Suave / Suave): a captura sem mexer em nada já sai com ele, e fechar sem mexer
+    /// grava null (config enxuto). A escolha explícita dos valores antigos é gravada por extenso e lida de volta.
+    [Fact]
+    public async Task QualidadePadrao_VaiParaACaptura_EGravaNulo_EAEscolhaAntigaSobrevive()
+    {
+        var vm = await ComCamera();
+        Assert.Equal(QualidadeDaImagem.Padrao, vm.Qualidade);
+        await vm.CapturarAsync();
+        var o = _proc.Processamentos[^1];
+        Assert.Equal((0, RealceDaFolha.Suave, NitidezDaFolha.Suave), (o.Resolucao, o.Realce, o.Nitidez));
+        Assert.Equal(CompressaoDaPagina.Alta, vm.Selecionada!.ParaMontar().Opcoes.Compressao);
+        await vm.EncerrarAsync();
+        var gravado = Config.DigitalizacaoManual;
+        Assert.Equal(((int?)null, (string?)null, (string?)null, (string?)null), (gravado.Resolucao, gravado.Realce, gravado.Nitidez, gravado.Compressao));
+
+        var vm2 = Criar();
+        vm2.Realce = RealceDaFolha.Normal;
+        vm2.Nitidez = NitidezDaFolha.Nenhuma;
+        vm2.Compressao = CompressaoDaPagina.Normal;
+        await vm2.EncerrarAsync();
+        gravado = Config.DigitalizacaoManual;
+        Assert.Equal(("Normal", "Nenhuma", "Normal"), (gravado.Realce, gravado.Nitidez, gravado.Compressao));
+        Assert.Equal(new QualidadeDaImagem(0, RealceDaFolha.Normal, NitidezDaFolha.Nenhuma, CompressaoDaPagina.Normal), Criar().Qualidade);
     }
 
     [Fact]
@@ -1349,14 +1374,14 @@ public sealed class DigitalizarViewModelTests : IDisposable
         var vm = await ComCamera();
         vm.ResolucaoFinal = 600;
         vm.Realce = RealceDaFolha.Forte;
-        vm.Nitidez = NitidezDaFolha.Suave;
+        vm.Nitidez = NitidezDaFolha.Forte;
         vm.Compressao = CompressaoDaPagina.Economica;
         await vm.EncerrarAsync();
         var o = Config.DigitalizacaoManual;
-        Assert.Equal(((int?)600, "Forte", "Suave", "Economica"), (o.Resolucao, o.Realce, o.Nitidez, o.Compressao));
+        Assert.Equal(((int?)600, "Forte", "Forte", "Economica"), (o.Resolucao, o.Realce, o.Nitidez, o.Compressao));
 
         var vm2 = Criar();
-        Assert.Equal(new QualidadeDaImagem(600, RealceDaFolha.Forte, NitidezDaFolha.Suave, CompressaoDaPagina.Economica), vm2.Qualidade);
+        Assert.Equal(new QualidadeDaImagem(600, RealceDaFolha.Forte, NitidezDaFolha.Forte, CompressaoDaPagina.Economica), vm2.Qualidade);
 
         Config.DigitalizacaoManual = new OpcoesDigitalizacaoManual(Resolucao: 123, Realce: "Neon", Nitidez: "", Compressao: "9");
         Assert.Equal(QualidadeDaImagem.Padrao, Criar().Qualidade);

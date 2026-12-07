@@ -3,14 +3,19 @@ using System.Globalization;
 namespace mPdf.App.Services.Digitalizacao;
 
 /// v2.21.0: as 4 opções de qualidade da imagem juntas (diálogo, Digitalização rápida, prévia do "Testar agora").
-/// `Resolucao` = dpi final da câmera (0 = Original, a do encaixe). O padrão reproduz a v2.20.0. O AppConfig guarda texto
-/// (os enums moram aqui): <see cref="De"/> tolera qualquer valor (desconhecido = padrão, nunca lança) e
-/// <see cref="ParaTexto"/> grava null para os padrões.
+/// `Resolucao` = dpi final da câmera (0 = Original, a do encaixe). O AppConfig guarda texto (os enums moram aqui):
+/// <see cref="De"/> tolera qualquer valor (desconhecido = padrão, nunca lança) e <see cref="ParaTexto"/> grava null para
+/// os padrões.
+/// Padrão (depois da v2.21.0, a combinação aprovada no uso real): Original, Realce Suave, Nitidez Suave, Compressão Alta.
+/// null no config = este padrão (um config antigo, sem os campos, passa a recebê-lo — de propósito); quem escolheu os
+/// valores da v2.20.0 (Normal / Nenhuma / Normal) os tem gravados por extenso. Os defaults de `OpcoesDaFolha` NÃO
+/// seguem este padrão: lá ficam os neutros do motor (o pipeline da v2.20.0), porque todo caminho do produto passa por
+/// <see cref="Aplicar"/>.
 public sealed record QualidadeDaImagem(
     int Resolucao = 0,
-    RealceDaFolha Realce = RealceDaFolha.Normal,
-    NitidezDaFolha Nitidez = NitidezDaFolha.Nenhuma,
-    CompressaoDaPagina Compressao = CompressaoDaPagina.Normal)
+    RealceDaFolha Realce = RealceDaFolha.Suave,
+    NitidezDaFolha Nitidez = NitidezDaFolha.Suave,
+    CompressaoDaPagina Compressao = CompressaoDaPagina.Alta)
 {
     public static QualidadeDaImagem Padrao { get; } = new();
 
@@ -20,16 +25,16 @@ public sealed record QualidadeDaImagem(
     private static readonly CultureInfo PtBr = CultureInfo.GetCultureInfo("pt-BR");
 
     public static QualidadeDaImagem De(int? resolucao, string? realce, string? nitidez, string? compressao) => new(
-        resolucao is { } r && ResolucoesFinais.Contains(r) ? r : 0,
-        Enumerado(realce, RealceDaFolha.Normal),
-        Enumerado(nitidez, NitidezDaFolha.Nenhuma),
-        Enumerado(compressao, CompressaoDaPagina.Normal));
+        resolucao is { } r && ResolucoesFinais.Contains(r) ? r : Padrao.Resolucao,
+        Enumerado(realce, Padrao.Realce),
+        Enumerado(nitidez, Padrao.Nitidez),
+        Enumerado(compressao, Padrao.Compressao));
 
     public (int? Resolucao, string? Realce, string? Nitidez, string? Compressao) ParaTexto() => (
-        Resolucao > 0 ? Resolucao : null,
-        Realce == RealceDaFolha.Normal ? null : Realce.ToString(),
-        Nitidez == NitidezDaFolha.Nenhuma ? null : Nitidez.ToString(),
-        Compressao == CompressaoDaPagina.Normal ? null : Compressao.ToString());
+        Resolucao == Padrao.Resolucao ? null : Resolucao,
+        Realce == Padrao.Realce ? null : Realce.ToString(),
+        Nitidez == Padrao.Nitidez ? null : Nitidez.ToString(),
+        Compressao == Padrao.Compressao ? null : Compressao.ToString());
 
     /// As opções da folha com esta qualidade (o resto fica como veio).
     public OpcoesDaFolha Aplicar(OpcoesDaFolha o) =>
