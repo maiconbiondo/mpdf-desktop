@@ -48,7 +48,7 @@
             <!-- ░░░░░░░░░░░░░░░░ COMMAND BAR (60px) ░░░░░░░░░░░░░░░░ -->
             <Border DockPanel.Dock="Top" Height="60" Background="{DynamicResource Cor.Superficie}"
                     BorderBrush="{DynamicResource Cor.BordaSutil}" BorderThickness="0,0,0,1">
-                <Grid Margin="14,0">
+                <Grid x:Name="CommandBarGrid" Margin="14,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*"/>
@@ -167,13 +167,33 @@
                         <Button Command="{Binding SelectedDocument.CorrigirTextoCommand}" ToolTip="Corrigir texto — selecione um trecho de uma linha e troque o texto" Width="38" Style="{StaticResource mPdf.Button.Command}">
                             <TextBlock FontFamily="{DynamicResource Fonte.Phosphor}" FontSize="16" Text="{icons:PhosphorIcon text-t}"/>
                         </Button>
-                        <Button Command="{Binding BatchSignCommand}" ToolTip="Assinar vários PDFs em lote" Style="{StaticResource mPdf.Button.Command}" Padding="11,0">
+                        <!-- Ir para a página: em janela estreita o RÓTULO recolhe (ícone + tooltip ficam) pra dar lugar
+                             ao campo de página — ver MainWindow.AjustarBarraSuperior / NavegadorPaginaLayout. -->
+                        <Button x:Name="BotaoAssinarEmLote" Command="{Binding BatchSignCommand}" ToolTip="Assinar vários PDFs em lote"
+                                AutomationProperties.Name="Assinar em lote" Style="{StaticResource mPdf.Button.Command}" Padding="11,0">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock FontFamily="{DynamicResource Fonte.Phosphor}" FontSize="16" Foreground="{DynamicResource Cor.TextoSecundario}" Text="{icons:PhosphorIcon stack}"/>
-                                <TextBlock Text="Assinar em lote" Margin="7,0,0,0" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="RotuloAssinarEmLote" Text="Assinar em lote" Margin="7,0,0,0" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
                     </StackPanel>
+
+                    <!-- Ir para a página: "[|<] [<] [ 12 ] de 340 [>] [>|]" no MEIO da barra (o espaço livre entre os
+                         grupos), centralizado — sempre à vista com documento aberto, longe do status bar. DataContext
+                         = documento da aba ATIVA (cada aba tem sua página). Em janela estreita os botões recolhem
+                         (primeiro |< >|, depois < >); o campo fica sempre (ver AjustarBarraSuperior). -->
+                    <views:NavegadorPagina x:Name="NavegadorPagina" Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           DataContext="{Binding SelectedDocument}"/>
+                    <!-- Janela estreita (ex.: encaixada na metade da tela) em que nem o campo cabe na barra: o
+                         navegador da barra some por inteiro e o Ctrl+G abre ESTE campo flutuante logo abaixo dela
+                         (mesmo controle, mesmo documento). Fecha no Enter, no Esc ou ao clicar fora. -->
+                    <Popup x:Name="IrParaPaginaPopup" Grid.Column="1" PlacementTarget="{Binding ElementName=NavegadorPagina}"
+                           Placement="Bottom" StaysOpen="False" AllowsTransparency="True">
+                        <Border Background="{DynamicResource Cor.Superficie}" BorderBrush="{DynamicResource Cor.Borda}" BorderThickness="1"
+                                CornerRadius="8" Padding="4,6">
+                            <views:NavegadorPagina x:Name="NavegadorPaginaFlutuante" DataContext="{Binding SelectedDocument}"/>
+                        </Border>
+                    </Popup>
 
                     <!-- Grupo da direita: buscar / recentes / sobre | Assinar -->
                     <StackPanel x:Name="CommandBarRight" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
@@ -348,6 +368,30 @@
                     </StackPanel>
                     <Button Grid.Column="1" Content="Fechar" Command="{Binding SelectedDocument.FecharAvisoDeConversaoCommand}"
                             Style="{StaticResource mPdf.Button.FaixaNeutra}" Margin="8,0,0,0"/>
+                </Grid>
+            </Border>
+
+            <!-- v2.22.0: convite único para escolher o mPDF como leitor padrão (ConviteLeitorPadraoViewModel; só o App o
+                 cria — null nos testes, faixa colapsada). Mesmo visual das faixas acima. -->
+            <Border x:Name="ConviteLeitorPadraoBanner" DockPanel.Dock="Top" DataContext="{Binding ConviteLeitorPadrao}"
+                    Background="{DynamicResource Cor.FaixaInfo}" BorderBrush="#334A90E2" BorderThickness="0,0,0,1" Padding="18,9"
+                    Visibility="{Binding Visivel, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}">
+                <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <DockPanel Grid.Column="0" VerticalAlignment="Center">
+                        <TextBlock DockPanel.Dock="Left" FontFamily="{DynamicResource Fonte.PhosphorFill}" FontSize="16" Foreground="{DynamicResource Cor.IconeAzul}" Text="{icons:PhosphorIcon info}" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="ConviteLeitorPadraoTexto" Margin="10,0,0,0" Foreground="{DynamicResource Cor.TextoPrimario}" VerticalAlignment="Center" TextWrapping="Wrap"
+                                   Text="{x:Static vm:ConviteLeitorPadraoViewModel.Texto}" AutomationProperties.LiveSetting="Polite"
+                                   AutomationProperties.Name="{x:Static vm:ConviteLeitorPadraoViewModel.Texto}"/>
+                    </DockPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="ConviteEscolherButton" Content="Escolher agora" Command="{Binding EscolherAgoraCommand}"
+                                Style="{StaticResource mPdf.Button.FaixaNeutra}" Margin="8,0,0,0" AutomationProperties.Name="Escolher agora o leitor padrão"/>
+                        <Button x:Name="ConviteAgoraNaoButton" Content="Agora não" Command="{Binding AgoraNaoCommand}"
+                                Style="{StaticResource mPdf.Button.FaixaNeutra}" Margin="8,0,0,0" AutomationProperties.Name="Agora não"/>
+                        <Button x:Name="ConviteNaoPerguntarButton" Content="Não perguntar de novo" Command="{Binding NaoPerguntarCommand}"
+                                Style="{StaticResource mPdf.Button.FaixaNeutra}" Margin="8,0,0,0" AutomationProperties.Name="Não perguntar de novo"/>
+                    </StackPanel>
                 </Grid>
             </Border>
 

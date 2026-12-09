@@ -283,9 +283,10 @@ public sealed class ConfiguracoesDigitalizacaoTests : IDisposable
     public void CapturarTecla_Valida_TrocaOAtalho()
     {
         var vm = Vm();
-        vm.CapturarTecla(ModifierKeys.Control | ModifierKeys.Shift, Key.S);
-        Assert.Equal(new AtalhoTeclado(ModificadoresDoAtalho.Ctrl | ModificadoresDoAtalho.Shift, Key.S), vm.Atalho);
-        Assert.Equal("Ctrl+Shift+S", vm.TextoDoAtalho);
+        // Ctrl+Shift+K (não Ctrl+Shift+S: esse é o "Salvar como" da janela, recusado — ver AtalhoTeclado.AtalhosDoApp).
+        vm.CapturarTecla(ModifierKeys.Control | ModifierKeys.Shift, Key.K);
+        Assert.Equal(new AtalhoTeclado(ModificadoresDoAtalho.Ctrl | ModificadoresDoAtalho.Shift, Key.K), vm.Atalho);
+        Assert.Equal("Ctrl+Shift+K", vm.TextoDoAtalho);
         Assert.Null(vm.AvisoAtalho);
         Assert.True(vm.TemAlteracoes);
     }

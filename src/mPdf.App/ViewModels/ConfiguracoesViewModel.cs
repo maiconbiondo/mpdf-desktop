@@ -86,6 +86,9 @@ public sealed partial class ConfiguracoesViewModel : ObservableObject
     public const int AbaGeral = 0;
     public const int AbaDigitalizacao = 1;
 
+    /// v2.22.0: "Navegadores e leitor padrão" (aba Geral).
+    public NavegadoresViewModel Navegadores { get; }
+
     /// Digitalizar (Tarefa 6): a aba "Digitalização" (tem "Salvar" próprio — ver o VM).
     public ConfiguracoesDigitalizacaoViewModel Digitalizacao { get; }
 
@@ -165,7 +168,8 @@ public sealed partial class ConfiguracoesViewModel : ObservableObject
         ConfiguracoesDigitalizacaoViewModel? digitalizacao = null,
         int abaInicial = AbaGeral,
         Func<Task>? prepararParaAtualizar = null,
-        Action? desfazerPreparo = null)
+        Action? desfazerPreparo = null,
+        NavegadoresViewModel? navegadores = null)
     {
         _prepararParaAtualizar = prepararParaAtualizar;
         _desfazerPreparo = desfazerPreparo;
@@ -182,7 +186,10 @@ public sealed partial class ConfiguracoesViewModel : ObservableObject
         _config = config ?? new AppConfig(AppConfig.DefaultDirectory);
         _applySupersampleFactor = applySupersampleFactor ?? (_ => { });
         _aplicarPosicaoMenuAnotacao = aplicarPosicaoMenuAnotacao ?? (_ => { });
-        _abrirDefaultApps = abrirDefaultApps ?? DefaultAbrirDefaultApps;
+        // v2.22.0: seção "Navegadores e leitor padrão" — serviços do Windows (ServicosDeNavegadores.Atual, posto pelo App)
+        // ou inertes; o botão do leitor padrão abre a tela certa (página do mPDF no Windows 11).
+        Navegadores = navegadores ?? NavegadoresViewModel.CriarPadrao();
+        _abrirDefaultApps = abrirDefaultApps ?? (() => Navegadores.TornarPadraoCommand.Execute(null));
         // Digitalizar (Tarefa 6): a aba "Digitalização" — dependências do App (ServicosDaConfigDigitalizacao.Atual)
         // ou inertes; tipo de mPdf.App.ViewModels (isento da varredura de UiPrompts: nenhum diálogo real escondido).
         Digitalizacao = digitalizacao ?? ConfiguracoesDigitalizacaoViewModel.CriarPadrao(_config);
@@ -227,21 +234,11 @@ public sealed partial class ConfiguracoesViewModel : ObservableObject
         _aplicarPosicaoMenuAnotacao(pos);
     }
 
-    /// Plano 23: "Definir mPDF como leitor padrão de PDF" — abre a tela de Aplicativos padrão do Windows
-    /// (o Windows 11 não permite auto-definir; a escolha é do usuário). Ajuda a "abrir PDFs do navegador
-    /// no mPDF": com o mPDF como padrão, os PDFs baixados/abertos vão pra ele.
+    /// Plano 23: "Tornar o mPDF o leitor padrão" — abre a tela de Aplicativos padrão do Windows (o Windows 11 não
+    /// permite auto-definir; a escolha é do usuário). v2.22.0: na página do mPDF quando o Windows aceita
+    /// (`NavegadoresViewModel.TornarPadrao`).
     [RelayCommand]
     private void DefinirLeitorPadrao() => _abrirDefaultApps();
-
-    private static void DefaultAbrirDefaultApps()
-    {
-        try
-        {
-            System.Diagnostics.Process.Start(
-                new System.Diagnostics.ProcessStartInfo("ms-settings:defaultapps") { UseShellExecute = true });
-        }
-        catch { /* best-effort — não crash se o app de Configurações estiver bloqueado (edição corporativa) */ }
-    }
 
     // Minor (revisão): reentrância — sem este guard, cliques repetidos em "Verificar atualização"
     // enquanto uma checagem já está em voo (`Estado == Verificando`) disparariam `VerificarAtualizacao`

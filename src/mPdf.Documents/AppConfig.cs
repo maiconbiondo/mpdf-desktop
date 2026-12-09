@@ -224,6 +224,20 @@ public sealed class AppConfig
         set => Save(Load() with { UltimaPastaSalvar = value });
     }
 
+    /// v2.22.0 (navegadores): "Não perguntar de novo" no convite para escolher o mPDF como leitor padrão de PDF.
+    public bool NaoConvidarLeitorPadrao
+    {
+        get => Load().NaoConvidarLeitorPadrao;
+        set => Save(Load() with { NaoConvidarLeitorPadrao = value });
+    }
+
+    /// v2.22.0 (navegadores): "Agora não" no convite — não convida de novo antes deste momento (null = sem adiamento).
+    public DateTimeOffset? ConviteLeitorPadraoAdiadoAte
+    {
+        get => Load().ConviteLeitorPadraoAdiadoAte;
+        set => Save(Load() with { ConviteLeitorPadraoAdiadoAte = value });
+    }
+
     // Task 1 (Plano 5): 2 campos NOVOS com valor default = as constantes de DocumentSession — um
     // config.json ANTIGO (gravado antes desta task, só com CriarBackup/Autor) continua desserializando
     // normalmente: System.Text.Json usa o default do PARÂMETRO do record pra qualquer propriedade
@@ -247,7 +261,10 @@ public sealed class AppConfig
         // Digitalizar (Tarefa 5): null (config antigo / nunca salvou) = Documentos.
         string? UltimaPastaSalvar = null,
         // Digitalizar (Tarefa 6): null (config antigo) = padrões da Digitalização rápida.
-        OpcoesDigitalizacaoRapida? DigitalizacaoRapida = null);
+        OpcoesDigitalizacaoRapida? DigitalizacaoRapida = null,
+        // v2.22.0 (navegadores): convite para escolher o mPDF como leitor padrão. Config antigo = convida.
+        bool NaoConvidarLeitorPadrao = false,
+        DateTimeOffset? ConviteLeitorPadraoAdiadoAte = null);
 
     // Revisão final (Minor 13): leitores concorrentes (atalho global, fechar-para-a-bandeja) e gravações das
     // Configurações. A gravação é atômica (arquivo temporário + troca), a leitura abre compartilhando a troca, e uma

@@ -1,0 +1,43 @@
+<UserControl x:Class="mPdf.App.Views.NavegadorPagina"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:icons="clr-namespace:mPdf.App.Icons"
+             Visibility="Collapsed" Focusable="False">
+    <!-- "Ir para a página" (barra superior): [|<] [<] [ 12 ] de 340 [>] [>|]. DataContext = o documento da aba
+         ATIVA (DocumentViewModel) ou null (sem documento -> Collapsed, ver code-behind). O TEXTO do campo é
+         escrito pelo code-behind, não por binding: enquanto o usuário digita, a rolagem não pode
+         sobrescrevê-lo. DynamicResource nos estilos/tokens (um UserControl separado não enxerga o
+         Window.Resources em StaticResource — mesma convenção de SearchBar/AnnotationToolsView). -->
+    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0">
+        <Button x:Name="BotaoPrimeira" Command="{Binding PrimeiraPaginaCommand}" ToolTip="Primeira página"
+                AutomationProperties.Name="Primeira página" Width="26" Height="30" Margin="1,0"
+                Style="{DynamicResource mPdf.Button.Command}">
+            <TextBlock FontFamily="{DynamicResource Fonte.Phosphor}" FontSize="14" Text="{icons:PhosphorIcon caret-line-left}"/>
+        </Button>
+        <Button x:Name="BotaoAnterior" Command="{Binding PaginaAnteriorCommand}" ToolTip="Página anterior"
+                AutomationProperties.Name="Página anterior" Width="26" Height="30" Margin="1,0"
+                Style="{DynamicResource mPdf.Button.Command}">
+            <TextBlock FontFamily="{DynamicResource Fonte.Phosphor}" FontSize="14" Text="{icons:PhosphorIcon caret-left}"/>
+        </Button>
+        <TextBox x:Name="Campo" Width="50" Height="30" Margin="4,0" Padding="4,0" MaxLength="9"
+                 TextAlignment="Center" VerticalContentAlignment="Center" FontSize="12.5"
+                 InputMethod.IsInputMethodEnabled="False" IsUndoEnabled="False"
+                 AutomationProperties.HelpText="{Binding PageCount, StringFormat='de {0} páginas', FallbackValue=''}"
+                 Style="{DynamicResource mPdf.Input}" Background="{DynamicResource Cor.FundoRail}"
+                 AutomationProperties.Name="Ir para a página"
+                 ToolTip="Ir para a página (Ctrl+G) — digite o número e tecle Enter"/>
+        <TextBlock x:Name="RotuloTotal" Text="{Binding PageCount, StringFormat='de {0}', FallbackValue=''}"
+                   Margin="0,0,4,0" VerticalAlignment="Center" FontSize="12.5"
+                   Foreground="{DynamicResource Cor.TextoSecundario}"/>
+        <Button x:Name="BotaoProxima" Command="{Binding ProximaPaginaCommand}" ToolTip="Próxima página"
+                AutomationProperties.Name="Próxima página" Width="26" Height="30" Margin="1,0"
+                Style="{DynamicResource mPdf.Button.Command}">
+            <TextBlock FontFamily="{DynamicResource Fonte.Phosphor}" FontSize="14" Text="{icons:PhosphorIcon caret-right}"/>
+        </Button>
+        <Button x:Name="BotaoUltima" Command="{Binding UltimaPaginaCommand}" ToolTip="Última página"
+                AutomationProperties.Name="Última página" Width="26" Height="30" Margin="1,0"
+                Style="{DynamicResource mPdf.Button.Command}">
+            <TextBlock FontFamily="{DynamicResource Fonte.Phosphor}" FontSize="14" Text="{icons:PhosphorIcon caret-line-right}"/>
+        </Button>
+    </StackPanel>
+</UserControl>

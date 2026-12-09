@@ -190,6 +190,11 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private bool thumbnailsVisible = false;
 
+    /// v2.22.0: convite para escolher o mPDF como leitor padrão (faixa no topo da janela). Só o App o cria, no
+    /// lançamento normal; null nos testes e sondas (a faixa fica colapsada).
+    [ObservableProperty]
+    private ConviteLeitorPadraoViewModel? conviteLeitorPadrao;
+
     // Posição do menu de anotação (Plano 17, Task 3) — true = tira vertical no rail de 58px; false = a
     // pílula flutuante do centro-inferior (padrão). Inicializado da config PERSISTIDA no construtor; a
     // opção do diálogo Configurações troca isto AO VIVO (via o callback aplicarPosicaoMenuAnotacao em

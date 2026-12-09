@@ -18,6 +18,10 @@ public partial class ConfiguracoesDialog : Window
         DataContext = viewModel;
         InitializeComponent();
         Loaded += (_, _) => AjustarATela();
+        // v2.22.0: volta da tela do Windows (leitor padrão) ou do UAC: relê a situação.
+        Activated += (_, _) => viewModel.Navegadores.Reconferir();
+        // Revisão (I1): o prompt do UAC da chave dos navegadores nasce com este diálogo como dono (vem para a frente).
+        viewModel.Navegadores.JanelaDona = () => new System.Windows.Interop.WindowInteropHelper(this).Handle;
         PerguntarAoFechar = PerguntarAlteracoes;
     }
 

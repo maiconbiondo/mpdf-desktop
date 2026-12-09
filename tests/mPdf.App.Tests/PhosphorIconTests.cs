@@ -43,9 +43,10 @@ public class PhosphorIconTests
     // +1 (scan) para o botão de OCR — distinto do "text-t" da caixa de texto (feedback do usuário).
     // Digitalizar (Tarefa 4): +6 (camera, warning, crop, arrow-left, arrow-right, arrows-clockwise).
     // Digitalizar (revisão M9): +1 (camera-rotate) para o Refazer captura.
-    public void MapaTem65Icones()
+    // Ir para a página: +2 (caret-line-left/right) para primeira/última página.
+    public void MapaTem67Icones()
     {
-        Assert.Equal(65, Ph.Glifos.Count);
+        Assert.Equal(67, Ph.Glifos.Count);
     }
 
     [Fact]

@@ -27,11 +27,20 @@ public static class ConsoleStatus
         EscreverViaAttachConsole(linha);            // fallback: console do processo pai
     }
 
-    private static bool EscreverNoStdoutHerdado(string linha)
+    /// Linha de ERRO (`--navegadores` sem admin, argumento invalido): stderr herdado, senao o mesmo caminho do stdout.
+    public static void EscreverErro(string linha)
+    {
+        if (EscreverNoHerdado(linha, Console.OpenStandardError)) return;
+        Escrever(linha);
+    }
+
+    private static bool EscreverNoStdoutHerdado(string linha) => EscreverNoHerdado(linha, Console.OpenStandardOutput);
+
+    private static bool EscreverNoHerdado(string linha, Func<Stream> abrir)
     {
         try
         {
-            using var stdout = Console.OpenStandardOutput();
+            using var stdout = abrir();
             if (stdout == Stream.Null) return false; // sem stdout herdado
             var bytes = Encoding.ASCII.GetBytes(linha + "\r\n");
             stdout.Write(bytes, 0, bytes.Length);

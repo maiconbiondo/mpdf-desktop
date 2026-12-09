@@ -601,4 +601,31 @@ public class AppConfigTests : IDisposable
         Assert.Equal(new OpcoesDigitalizacaoManual(Modo: "Colorido", Resolucao: 300, Realce: "Suave", Nitidez: "Forte", Compressao: "Alta"), c2.DigitalizacaoManual);
         Assert.Equal(new OpcoesDigitalizacaoRapida(Pasta: @"E:\X", Resolucao: 600, Realce: "Nenhum", Nitidez: "Suave", Compressao: "SemPerdas"), c2.DigitalizacaoRapida);
     }
+
+    // v2.22.0 (navegadores): convite para escolher o mPDF como leitor padrão. Campos novos no FIM com default.
+    [Fact]
+    public void ConviteLeitorPadrao_ConfigAntigo_CaiNosPadroes()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(Path.Combine(_dir, "config.json"), """{"CriarBackup":false,"ThemeMode":1}""");
+
+        var config = new AppConfig(_dir);
+
+        Assert.False(config.NaoConvidarLeitorPadrao);
+        Assert.Null(config.ConviteLeitorPadraoAdiadoAte);
+        Assert.False(config.CriarBackup);
+        Assert.Equal(ThemeMode.Claro, config.ThemeMode);
+    }
+
+    [Fact]
+    public void ConviteLeitorPadrao_PersisteEntreInstancias()
+    {
+        var quando = new DateTimeOffset(2026, 12, 12, 9, 30, 0, TimeSpan.FromHours(-3));
+        var c1 = new AppConfig(_dir) { NaoConvidarLeitorPadrao = true, ConviteLeitorPadraoAdiadoAte = quando };
+
+        var c2 = new AppConfig(_dir);
+
+        Assert.True(c2.NaoConvidarLeitorPadrao);
+        Assert.Equal(quando, c2.ConviteLeitorPadraoAdiadoAte);
+    }
 }

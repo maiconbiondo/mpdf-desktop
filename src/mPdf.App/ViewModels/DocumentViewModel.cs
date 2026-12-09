@@ -754,6 +754,10 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
     public string ZoomPercent => $"{Zoom * 100:0}%";
     public string PageCountLabel => $"Página {CurrentPage} de {Pages.Count}";
 
+    /// Total de páginas do documento VIVO ("de N" do campo "Ir para a página"). Notificado junto do
+    /// `PageCountLabel` a cada recarga (organizador inseriu/excluiu páginas, Desfazer, etc.).
+    public int PageCount => Pages.Count;
+
     // Seleção de texto (Task 3): só uma página por vez tem seleção ativa neste documento — abrir uma
     // seleção em outra página limpa a anterior automaticamente (multi-página é fora de escopo v1).
     private PageViewModel? _pageWithSelection;
@@ -1122,6 +1126,11 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
         // PageCountLabel depende de Pages.Count, que SEMPRE pode ter mudado; notifica direto em vez de
         // confiar no setter de CurrentPage (que pode não ter disparado — ver comentário acima).
         OnPropertyChanged(nameof(PageCountLabel));
+        // "Ir para a página": "de N" e os botões primeira/anterior/próxima/última seguem a contagem nova;
+        // um salto pendente (fim da rolagem) não sobrevive à recarga.
+        OnPropertyChanged(nameof(PageCount));
+        NotificarPassosDePagina();
+        _paginaPedida = null;
 
         // Task 7 (Plano 3a): renova o cache de anotações pro documento NOVO — depois de
         // BuildPagesAndThumbnails (Pages.Count já reflete a contagem de página CORRETA pra agrupar).
@@ -2668,16 +2677,96 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
 
     private static double Clamp(double z) => Math.Clamp(z, MinZoom, MaxZoom);
 
-    // página atual = primeira cuja faixa vertical acumulada (altura + margem) contém o offset de rolagem
-    public void UpdateCurrentPageFromScroll(double verticalOffsetPx)
+    // página atual = primeira cuja faixa vertical acumulada (altura + margem) contém o offset de rolagem.
+    // "Ir para a página": `fimDaRolagemPx` (ScrollableHeight do viewer) permite reconhecer o FIM da
+    // rolagem — ali o topo da tela mostra uma página ANTERIOR à pedida (o ScrollViewer satura antes de o
+    // topo da última página chegar ao topo da tela), e o campo mostraria "29" logo depois de o usuário
+    // digitar "30". Com um salto pendente pra uma página MAIOR que a do topo, no fim da rolagem vale a
+    // pedida. Offsets intermediários (o viewer converge em vários ScrollChanged) não apagam o pedido;
+    // só entrada do usuário (`EsquecerPaginaPedida`), um novo salto ou uma recarga apagam.
+    public void UpdateCurrentPageFromScroll(double verticalOffsetPx, double? fimDaRolagemPx = null)
     {
+        int doTopo = Pages.Count;
         double acc = 0;
         for (int i = 0; i < Pages.Count; i++)
         {
             acc += Pages[i].DisplayHeight + PageMarginPx;
-            if (verticalOffsetPx < acc) { CurrentPage = i + 1; return; }
+            if (verticalOffsetPx < acc) { doTopo = i + 1; break; }
         }
-        CurrentPage = Pages.Count;
+        bool noFim = fimDaRolagemPx is double fim && verticalOffsetPx >= fim - 0.5;
+        if (noFim && _paginaPedida is int pedida && pedida > doTopo && pedida <= Pages.Count)
+            doTopo = pedida;
+        CurrentPage = doTopo;
+    }
+
+    // ==== "Ir para a página" (campo da barra superior + primeira/anterior/próxima/última) ====
+
+    /// Página pedida pelo último salto (1-based), até a próxima entrada do usuário — ver
+    /// `UpdateCurrentPageFromScroll`.
+    private int? _paginaPedida;
+
+    /// O viewer chama isto quando o USUÁRIO rola/clica/tecla: dali em diante a página corrente volta a ser
+    /// só a do topo da tela.
+    public void EsquecerPaginaPedida() => _paginaPedida = null;
+
+    /// O viewer chama isto em TODO pedido de rolagem (`PdfViewerControl.ScrollToPage`): navegação de fora do
+    /// campo (miniatura, sumário, campos, assinaturas, réplica, fechar o organizador) que leva a OUTRA página
+    /// esquece o pedido — senão ele reaparecia mais tarde num fim de rolagem ("miniatura 28" mostrando "30").
+    /// O pedido do próprio salto (mesma página) é mantido.
+    public void EsquecerPaginaPedidaSeDiferente(int pageIndex)
+    {
+        if (_paginaPedida is int pedida && pedida - 1 != pageIndex) _paginaPedida = null;
+    }
+
+    /// Modo organizador: o salto do campo pede à grade do organizador que traga a miniatura (0-based) à vista
+    /// — o leitor está oculto ali. A página também fica SELECIONADA, então o "Concluir" cai nela.
+    public event Action<int>? OrganizerPaginaPedida;
+
+    /// Salta para a página `numero` (1-based), limitada a 1..N. Devolve a página onde parou. Pede a rolagem
+    /// SEMPRE (mesmo na página corrente: volta ao topo dela — mesma convenção de `ScrollToPageRequested`).
+    public int IrParaPaginaNumero(int numero)
+    {
+        if (Pages.Count == 0) return CurrentPage;
+        int destino = Math.Clamp(numero, 1, Pages.Count);
+        _paginaPedida = destino;
+        CurrentPage = destino;
+        ScrollToPageRequested?.Invoke(destino - 1);
+        if (Organizer is { } organizador && destino - 1 < organizador.Pages.Count)
+        {
+            organizador.ToggleSelect(destino - 1, ctrl: false);
+            OrganizerPaginaPedida?.Invoke(destino - 1);
+        }
+        return destino;
+    }
+
+    /// Enter no campo: texto vazio/inválido não faz nada (a View reverte o campo pra página atual).
+    [RelayCommand]
+    private void IrParaPagina(string? texto)
+    {
+        if (NavegacaoDePagina.Interpretar(texto, Pages.Count) is int numero) IrParaPaginaNumero(numero);
+    }
+
+    private bool TemPaginaAnterior => CurrentPage > 1;
+    private bool TemProximaPagina => CurrentPage < Pages.Count;
+
+    [RelayCommand(CanExecute = nameof(TemPaginaAnterior))]
+    private void PrimeiraPagina() => IrParaPaginaNumero(1);
+
+    [RelayCommand(CanExecute = nameof(TemPaginaAnterior))]
+    private void PaginaAnterior() => IrParaPaginaNumero(CurrentPage - 1);
+
+    [RelayCommand(CanExecute = nameof(TemProximaPagina))]
+    private void ProximaPagina() => IrParaPaginaNumero(CurrentPage + 1);
+
+    [RelayCommand(CanExecute = nameof(TemProximaPagina))]
+    private void UltimaPagina() => IrParaPaginaNumero(Pages.Count);
+
+    private void NotificarPassosDePagina()
+    {
+        PrimeiraPaginaCommand.NotifyCanExecuteChanged();
+        PaginaAnteriorCommand.NotifyCanExecuteChanged();
+        ProximaPaginaCommand.NotifyCanExecuteChanged();
+        UltimaPaginaCommand.NotifyCanExecuteChanged();
     }
 
     /// Topo de `pageIndex` no conteúdo rolável do PageList, em PX DE TELA — soma das alturas (+
@@ -2731,6 +2820,7 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
     {
         OnPropertyChanged(nameof(PageCountLabel));
         SyncCurrentThumbnail();
+        NotificarPassosDePagina();
     }
 
     // Task 6: mantém IsCurrent (destaque na miniatura) sincronizado com a página atual — mesma

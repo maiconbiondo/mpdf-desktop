@@ -85,7 +85,7 @@ public partial class PdfViewerControl : UserControl
         // I1-A (revisão 2 da Task 5): QUALQUER entrada do usuário aborta o loop de convergência do
         // scroll-to-hit em curso — o scroll automático da busca nunca pode "brigar" com o usuário
         // rolando, clicando ou navegando por teclado por conta própria.
-        PreviewMouseDown += (_, _) => CancelScrollReapply();
+        PreviewMouseDown += (_, _) => EntradaDoUsuario();
         PreviewKeyDown += OnPreviewKeyDown;
         // Task 2 (Plano 9): fixa o fator de DPI do monitor ATUAL assim que o controle entra na árvore
         // visual de verdade (ANTES do Loaded, VisualTreeHelper.GetDpi ainda não reflete o monitor real —
@@ -130,7 +130,7 @@ public partial class PdfViewerControl : UserControl
 
     private void OnPreviewMouseWheel(object sender, System.Windows.Input.MouseWheelEventArgs e)
     {
-        CancelScrollReapply(); // I1-A: roda do mouse (com ou sem Ctrl) é entrada do usuário
+        EntradaDoUsuario(); // I1-A: roda do mouse (com ou sem Ctrl) é entrada do usuário
         if (System.Windows.Input.Keyboard.Modifiers != System.Windows.Input.ModifierKeys.Control) return;
         if (DataContext is not DocumentViewModel doc) return;
         if (e.Delta > 0) doc.ZoomInCommand.Execute(null); else doc.ZoomOutCommand.Execute(null);
@@ -152,7 +152,7 @@ public partial class PdfViewerControl : UserControl
     // das de rolagem tratadas aqui.
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        CancelScrollReapply();
+        EntradaDoUsuario();
 
         if (DataContext is not DocumentViewModel doc) return;
         if (!PageList.IsKeyboardFocusWithin) return; // foco na SearchBar (ou fora) -> não intercepta
@@ -217,7 +217,19 @@ public partial class PdfViewerControl : UserControl
 
     private void OnScrollChanged(object sender, ScrollChangedEventArgs e)
     {
-        if (DataContext is DocumentViewModel doc) doc.UpdateCurrentPageFromScroll(e.VerticalOffset);
+        // Ir para a página: o fim da rolagem (ScrollableHeight) deixa o VM reconhecer que um salto pra uma
+        // das últimas páginas "chegou" mesmo com outra página no topo da tela.
+        if (DataContext is DocumentViewModel doc)
+            doc.UpdateCurrentPageFromScroll(e.VerticalOffset, Math.Max(0, e.ExtentHeight - e.ViewportHeight));
+    }
+
+    /// Entrada do USUÁRIO (roda, clique, tecla): aborta a convergência do scroll automático (I1-A) e, a
+    /// partir daqui, a página corrente volta a ser só a do topo da tela (esquece o salto do "Ir para a
+    /// página" — ver `DocumentViewModel.UpdateCurrentPageFromScroll`).
+    private void EntradaDoUsuario()
+    {
+        CancelScrollReapply();
+        (DataContext as DocumentViewModel)?.EsquecerPaginaPedida();
     }
 
     // O DataContext deste controle pode ser TROCADO em vez de recriado (o ContentTemplate da aba
@@ -228,6 +240,9 @@ public partial class PdfViewerControl : UserControl
     {
         if (e.OldValue is DocumentViewModel oldDoc)
         {
+            // Ir para a página: o leitor é reciclado entre as abas e recomeça do topo — um salto pendente de
+            // qualquer uma das duas não vale mais.
+            oldDoc.EsquecerPaginaPedida();
             oldDoc.PropertyChanged -= OnDocumentPropertyChanged;
             oldDoc.ScrollToPageRequested -= ScrollToPage;
             oldDoc.PreserveScrollAcrossReload -= OnPreserveScrollAcrossReload;
@@ -236,6 +251,7 @@ public partial class PdfViewerControl : UserControl
         }
         if (e.NewValue is DocumentViewModel newDoc)
         {
+            newDoc.EsquecerPaginaPedida();
             _lastZoom = newDoc.Zoom;
             newDoc.PropertyChanged += OnDocumentPropertyChanged;
             newDoc.ScrollToPageRequested += ScrollToPage;
@@ -338,6 +354,8 @@ public partial class PdfViewerControl : UserControl
     public void ScrollToPage(int pageIndex)
     {
         if (DataContext is not DocumentViewModel doc) return;
+        // Ir para a página: pedido de rolagem de fora do campo (outra página) esquece o salto pendente.
+        doc.EsquecerPaginaPedidaSeDiferente(pageIndex);
         if (pageIndex < 0 || pageIndex >= doc.Pages.Count) return;
         var page = doc.Pages[pageIndex];
 

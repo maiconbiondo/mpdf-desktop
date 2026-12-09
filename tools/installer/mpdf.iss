@@ -132,6 +132,15 @@ Name: "contextprint"; Description: "Adicionar ""Imprimir com mPDF"" ao menu do b
 ; botao direito das imagens e textos que o mPDF converte (ver bloco [Registry] "converterpdf" abaixo). Marcada
 ; por padrao, desmarcavel. NAO torna o mPDF padrao nem o poe em "Abrir com" desses tipos.
 Name: "converterpdf"; Description: "Adicionar ""Converter em PDF com mPDF"" ao menu do botão direito em imagens e textos"; GroupDescription: "Integração com o Windows:"
+; v2.22.0 (navegadores): politicas de maquina que fazem Chrome/Edge/Firefox/Brave BAIXAREM o PDF e o entregarem ao leitor
+; padrao do Windows (a pessoa ainda escolhe o mPDF como padrao uma vez - o Windows nao deixa programa nenhum se declarar
+; padrao). Marcada por padrao, sem `checkedonce`: numa atualizacao, o Inno da a uma task NOVA (ausente das listas
+; "Inno Setup: Selected/Deselected Tasks" gravadas pela instalacao anterior) o estado padrao - marcada - inclusive no
+; /VERYSILENT do RMM; quem a desmarcar uma vez fica com ela desmarcada nas proximas (UsePreviousTasks). Quem aplica e o
+; proprio exe (secao [Run] abaixo), nao o [Registry]: so ele sabe a regra de posse (nao sobrescrever politica de outro
+; administrador) e a marca de "desligado pelo usuario".
+; Depende da task fileassoc (ver o [Run]): marcar so "navegadores" nao aplica nada.
+Name: "navegadores"; Description: "Abrir PDFs clicados no navegador com o mPDF (Chrome, Edge, Firefox, Brave)"; GroupDescription: "Integração com o Windows:"
 
 [Files]
 ; Publicacao self-contained completa (mPdf.App.exe + runtime .NET + pdfium.dll nativo).
@@ -295,6 +304,12 @@ Root: HKLM; Subkey: "Software\Classes\SystemFileAssociations\.rtf\shell\mPDFConv
 ; que sobrar aponta para um exe que nao existe mais e o Windows so o ignora.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "mPDF"; Flags: uninsdeletevalue dontcreatekey
 
+; v2.22.0 (navegadores): a chave da POSSE das politicas (quais valores o mPDF criou + a marca DesligadoPeloUsuario) e
+; gravada pelo app (`--navegadores=...`). dontcreatekey: a instalacao nao a cria; uninsdeletekey: a desinstalacao a apaga
+; (o Inno registra a remocao mesmo com dontcreatekey), DEPOIS do [UninstallRun] que desliga as politicas. Sem Tasks: o
+; app/RMM pode ter ligado depois de uma instalacao com a task desmarcada.
+Root: HKLM; Subkey: "Software\mPDF\Navegadores"; ValueType: none; Flags: uninsdeletekey dontcreatekey
+
 ; A configuracao do usuario (%AppData%\mPDF) NAO e tocada pelo instalador nem pelo
 ; desinstalador - sobrevive a desinstalacoes/atualizacoes (ver docs/rollout.md).
 
@@ -308,6 +323,16 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 ; (ver SilentUpdateInstaller.ParametroNaoReabrir) para NAO reabrir o app na estacao - a funcao [Code]
 ; abaixo devolve False quando /NORELAUNCH esta na linha de comando, pulando este relaunch. O botao
 ; "Atualizar" da UI NAO passa /NORELAUNCH, entao continua reabrindo (comportamento identico ao de hoje).
+; v2.22.0 (navegadores): aplica as politicas dos navegadores pelo PROPRIO exe (unico lugar que grava; ver
+; LinhaDeComandoNavegadores). `instalacao` = liga, A MENOS que alguem tenha desligado antes (chave das Configuracoes, RMM
+; com --navegadores=desligar): a atualizacao silenciosa nao religa o que a pessoa desligou. Elevado como o instalador
+; (sem runasoriginaluser: grava no HKLM) - no RMM isso e SYSTEM, e o modo de linha de comando sai antes de janela,
+; instancia unica, bandeja e config do usuario. runhidden + waituntilterminated; sem postinstall/skipifsilent (vale no
+; /VERYSILENT); ANTES do relaunch. Codigo de saida diferente de 0 nao aborta a instalacao (o Inno so registra no log).
+; Revisao (I3): so com a task fileassoc - sem ela o mPDF nao esta em RegisteredApplications, nem aparece na tela do
+; Windows para ser escolhido, e os navegadores passariam a baixar o PDF para o leitor ANTIGO (o exe tambem recusa,
+; codigo 3).
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--navegadores=instalacao"; StatusMsg: "Configurando os navegadores..."; Flags: runhidden waituntilterminated; Tasks: navegadores and fileassoc
 Filename: "{app}\{#MyAppExeName}"; Description: "Iniciar o mPDF"; Flags: nowait postinstall runasoriginaluser; Check: DeveReabrir
 
 [UninstallRun]
@@ -321,6 +346,10 @@ Filename: "{app}\{#MyAppExeName}"; Description: "Iniciar o mPDF"; Flags: nowait 
 ; Decisao: manter aqui (cobre o caso comum) e documentar em docs/rollout.md; numa reinstalacao a copia instalada do
 ; app reescreve o Run na partida (InicializacaoComWindows.Sincronizar).
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--limpar-notificacoes"; Flags: runhidden waituntilterminated; RunOnceId: "mPDFLimparNotificacoes"
+; v2.22.0 (navegadores): desliga as politicas dos navegadores - apaga SO os valores que o mPDF criou (a chave da posse
+; diz quais; politica de outro administrador fica). Sem Tasks: pode ter sido ligado depois pelo app ou pelo RMM. Roda
+; elevado (desinstalador), o que o HKLM exige.
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--navegadores=desligar"; Flags: runhidden waituntilterminated; RunOnceId: "mPDFDesligarNavegadores"
 
 [Code]
 // ---------------------------------------------------------------------------------------------------------------

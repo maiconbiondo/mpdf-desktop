@@ -92,6 +92,10 @@ public static class Ph
         // Refazer captura (revisao M9): camera com setas, distinta do Girar (arrow-clockwise) ao lado na faixa.
         // Code point do Phosphor 2.1 (style-regular/bold.css: \e7a4), validado no cmap das 3 fontes (glifo com contornos).
         ["camera-rotate"] = "\uE7A4",
+        // Ir para a pagina: primeira/ultima pagina (|< e >|) ao lado do campo de pagina na barra superior. Code
+        // points do Phosphor 2.1 (style-regular.css: \e132 / \e130), validados no cmap das fontes pelo teste.
+        ["caret-line-left"] = "\uE132",
+        ["caret-line-right"] = "\uE130",
     };
 
     /// Glifo do icone nome. Lanca KeyNotFoundException (com o nome) se o icone nao esta no mapa - falha

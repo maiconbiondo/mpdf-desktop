@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:icons="clr-namespace:mPdf.App.Icons"
         xmlns:local="clr-namespace:mPdf.App.Views"
+        xmlns:vm="clr-namespace:mPdf.App.ViewModels"
         Title="Configurações" Width="580" SizeToContent="Height" WindowStartupLocation="CenterOwner"
         ShowInTaskbar="False" ResizeMode="NoResize" WindowStyle="None" AllowsTransparency="True"
         Background="Transparent" FontFamily="{DynamicResource Fonte.Inter}">
@@ -99,7 +100,7 @@
                     </Border>
                     <StackPanel VerticalAlignment="Center" Margin="11,0,0,0">
                         <TextBlock Text="Configurações" Style="{StaticResource mPdf.Dialog.Titulo}"/>
-                        <TextBlock Text="Aparência, atualizações e Digitalização rápida" Style="{StaticResource mPdf.Dialog.Subtitulo}"/>
+                        <TextBlock Text="Aparência, navegadores, atualizações e Digitalização rápida" Style="{StaticResource mPdf.Dialog.Subtitulo}"/>
                     </StackPanel>
                 </StackPanel>
             </Border>
@@ -138,15 +139,32 @@
 
                 <Border BorderBrush="{DynamicResource Cor.BordaSutil}" BorderThickness="0,1,0,0" Margin="0,20,0,18"/>
 
-                <!-- Plano 23: leitor padrão de PDF (abrir PDFs do navegador no mPDF). A associação .pdf já
-                     vem do instalador; este botão leva o usuário à tela de Aplicativos padrão do Windows
-                     pra ESCOLHER o mPDF (o Windows 11 não deixa um app se auto-definir como padrão). -->
-                <StackPanel>
-                    <TextBlock Text="Leitor padrão de PDF" Style="{StaticResource mPdf.Dialog.LabelForte}" Margin="0,0,0,8"/>
-                    <TextBlock TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource Cor.TextoSecundario}" Margin="0,0,0,10"
-                               Text="Para que PDFs do navegador abram no mPDF: (1) clique abaixo e escolha o mPDF como padrão para .pdf; (2) no navegador (Chrome/Edge), ligue &quot;Baixar PDFs em vez de abri-los&quot;. Assim, ao abrir um PDF baixado ele vai para o mPDF."/>
-                    <Button x:Name="DefinirLeitorPadraoButton" Content="Definir mPDF como leitor padrão…" HorizontalAlignment="Left"
-                            Command="{Binding DefinirLeitorPadraoCommand}" Style="{StaticResource mPdf.Button.DialogNeutro}"/>
+                <!-- v2.22.0: "Navegadores e leitor padrão" (NavegadoresViewModel, reconferido quando a janela volta a ficar
+                     ativa). O Windows 10/11 não deixa um app se declarar padrão: o botão leva à tela do Windows (página do
+                     mPDF no Windows 11). A chave grava as políticas dos navegadores pelo próprio exe elevado (UAC). -->
+                <StackPanel x:Name="SecaoNavegadores">
+                    <TextBlock Text="Navegadores e leitor padrão" Style="{StaticResource mPdf.Dialog.LabelForte}" Margin="0,0,0,8"/>
+                    <TextBlock x:Name="SituacaoLeitorPadraoText" Text="{Binding Navegadores.TextoLeitorPadrao}" FontSize="12.5"
+                               Foreground="{DynamicResource Cor.TextoPrimario}" Margin="0,0,0,8"
+                               AutomationProperties.Name="{Binding Navegadores.TextoLeitorPadrao}"/>
+                    <Button x:Name="DefinirLeitorPadraoButton" Content="Tornar o mPDF o leitor padrão…" HorizontalAlignment="Left"
+                            Command="{Binding DefinirLeitorPadraoCommand}" Style="{StaticResource mPdf.Button.DialogNeutro}"
+                            AutomationProperties.Name="Tornar o mPDF o leitor padrão"/>
+                    <TextBlock Style="{StaticResource Ajuda}" Margin="0,6,0,0" Text="{x:Static vm:NavegadoresViewModel.ComoEscolher}"/>
+                    <TextBlock x:Name="AvisoNaoRegistradoText" Style="{StaticResource Ajuda}" Margin="0,6,0,0" Foreground="{DynamicResource Cor.Erro}"
+                               Text="{Binding Navegadores.AvisoNaoRegistrado}" Visibility="{Binding Navegadores.AvisoNaoRegistrado, Converter={StaticResource TemTextoVis}}"/>
+
+                    <CheckBox x:Name="NavegadoresCheckBox" Content="PDFs clicados no navegador abrem no mPDF" Margin="0,16,0,0"
+                              IsChecked="{Binding Navegadores.NavegadoresLigados}" IsEnabled="{Binding Navegadores.PodeAlterar}"
+                              Style="{StaticResource mPdf.Check}" AutomationProperties.Name="PDFs clicados no navegador abrem no mPDF"/>
+                    <TextBlock Style="{StaticResource Ajuda}" Margin="27,4,0,0"
+                               Text="Chrome, Edge, Firefox e Brave passam a baixar o PDF e entregá-lo ao leitor padrão do Windows. Pede a permissão do Windows (administrador). Feche e abra o navegador para valer."/>
+                    <TextBlock x:Name="AvisoBloqueioText" Style="{StaticResource Ajuda}" Margin="27,4,0,0" Foreground="{DynamicResource Cor.Erro}"
+                               Text="{Binding Navegadores.AvisoBloqueio}" Visibility="{Binding Navegadores.AvisoBloqueio, Converter={StaticResource TemTextoVis}}"/>
+                    <TextBlock x:Name="MensagemNavegadoresText" Style="{StaticResource Ajuda}" Margin="27,4,0,0" Foreground="{DynamicResource Cor.TextoPrimario}"
+                               Text="{Binding Navegadores.Mensagem}" Visibility="{Binding Navegadores.Mensagem, Converter={StaticResource TemTextoVis}}"
+                               AutomationProperties.LiveSetting="Polite"/>
+                    <TextBlock Style="{StaticResource Ajuda}" Margin="27,8,0,0" Text="{x:Static vm:NavegadoresViewModel.DicaDoDownload}"/>
                 </StackPanel>
 
                 <Border BorderBrush="{DynamicResource Cor.BordaSutil}" BorderThickness="0,1,0,0" Margin="0,20,0,18"/>

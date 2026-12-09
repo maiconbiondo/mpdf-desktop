@@ -259,6 +259,24 @@ public sealed class NomeEConfigRapidaTests : IDisposable
         Assert.Equal("Use Ctrl, Alt ou Win junto com a tecla.", s.Erro);
     }
 
+    [Theory] // atalhos da própria janela do mPDF: o atalho global os roubaria do app sem aviso (ex.: Ctrl+G = Ir para a página)
+    [InlineData(ModifierKeys.Control, Key.G)]
+    [InlineData(ModifierKeys.Control, Key.O)]
+    [InlineData(ModifierKeys.Control, Key.F)]
+    [InlineData(ModifierKeys.Control, Key.Z)]
+    [InlineData(ModifierKeys.Control | ModifierKeys.Shift, Key.S)]
+    [InlineData(ModifierKeys.Control | ModifierKeys.Shift, Key.D)]
+    public void Atalho_DaCaptura_AtalhoDoProprioApp_DaErro(ModifierKeys mods, Key tecla)
+    {
+        var r = AtalhoTeclado.DaCaptura(mods, tecla);
+        Assert.Null(r.Atalho);
+        Assert.Contains("atalho do próprio mPDF", r.Erro);
+    }
+
+    [Fact]
+    public void Atalho_DaCaptura_CtrlAltG_Continua()
+        => Assert.NotNull(AtalhoTeclado.DaCaptura(ModifierKeys.Control | ModifierKeys.Alt, Key.G).Atalho);
+
     [Fact]
     public void Atalho_DaCaptura_Completo()
     {

@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Threading;
 using mPdf.App.Services;
 using mPdf.App.Services.DigitalizacaoRapida;
+using mPdf.App.Services.Navegadores;
 using Microsoft.Toolkit.Uwp.Notifications;
 
 namespace mPdf.App;
@@ -71,6 +72,22 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        // v2.22.0: `--navegadores=ligar|desligar|instalacao` (instalador, desinstalador, RMM como SYSTEM e a chave das
+        // Configurações via UAC) grava/apaga as políticas dos navegadores e SAI — antes de qualquer outro modo, sem
+        // janela, sem instância única, sem bandeja, sem config do usuário. Precisa de admin: sem ele, código 5.
+        var cmdNavegadores = LinhaDeComandoNavegadores.Ler(e.Args);
+        if (cmdNavegadores != ComandoNavegadores.Nenhum)
+        {
+            var r = LinhaDeComandoNavegadores.Executar(cmdNavegadores,
+                new GravadorDePoliticas(new RegistroDaMaquinaWindows()));
+            if (r.Erro) Services.ConsoleStatus.EscreverErro(r.Linha);
+            else Services.ConsoleStatus.Escrever(r.Linha);
+            // Revisão (M4): o erros.log é lido como registro de FALHAS — só o erro vai para lá (o sucesso fica no stdout).
+            if (r.Erro) { try { CrashLog.Append(new Exception("[navegadores-cli] " + r.Linha)); } catch { } }
+            Shutdown(r.Codigo);
+            return;
+        }
+
         // Atualizacao por linha de comando (RMM/mTI): /checkupdate (so verifica) e /update (silencioso).
         // ANTES da instancia unica; processo efemero (Shutdown com exit code). Task.Run OBRIGATORIO:
         // durante OnStartup o WPF ja instalou o DispatcherSynchronizationContext e bloquear a async
@@ -246,6 +263,10 @@ public partial class App : Application
         // Application.Current.Resources (existe neste ponto).
         Services.ThemeService.AplicarNoApp(new mPdf.Documents.AppConfig(mPdf.Documents.AppConfig.DefaultDirectory).ThemeMode);
 
+        // v2.22.0: serviços REAIS dos navegadores/leitor padrão (Configurações e convite) só no lançamento normal; fora
+        // dele (testes, sondas) as Configurações usam os inertes.
+        ServicosDeNavegadores.Atual = ServicosDeNavegadores.DoWindows();
+
         DispatcherUnhandledException += OnDispatcherUnhandledException;
         TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
         AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
@@ -275,6 +296,26 @@ public partial class App : Application
         janela.ViewModel.PrepararParaAtualizar = _saida.PrepararParaAtualizarAsync;
         janela.ViewModel.DesfazerPreparoParaAtualizar = _saida.DesfazerPreparo;
         bool escondida = PoliticaDaBandeja.IniciarEscondida(inicio, argPath is not null || comandoInicial is not null, _rapida?.TemIcone == true);
+        // v2.22.0: convite para escolher o mPDF como leitor padrão (nunca na linha de comando — saiu lá em cima — nem
+        // com o config isolado de automação). Avaliado TODA vez que a janela passa a visível: no início normal e também
+        // na primeira vez que a janela escondida na bandeja ("Iniciar com o Windows") aparece. O adiamento de dias e o
+        // "não perguntar" ficam no VM. Some sozinho quando a pessoa volta da tela do Windows com o mPDF escolhido.
+        if (ViewModels.ConviteLeitorPadraoViewModel.PermitidoNesteProcesso(Environment.GetEnvironmentVariable))
+        {
+            try
+            {
+                var convite = new ViewModels.ConviteLeitorPadraoViewModel(ServicosDeNavegadores.Atual ?? ServicosDeNavegadores.Inertes(),
+                    new mPdf.Documents.AppConfig(mPdf.Documents.AppConfig.DefaultDirectory));
+                janela.ViewModel.ConviteLeitorPadrao = convite;
+                janela.Activated += (_, _) => convite.Reconferir();
+                janela.IsVisibleChanged += (_, ev) =>
+                {
+                    if (ev.NewValue is true)
+                        Dispatcher.BeginInvoke(new Action(convite.AoMostrarJanela), DispatcherPriority.ContextIdle);
+                };
+            }
+            catch (Exception ex) { CrashLog.Append(ex); }
+        }
         if (!escondida) janela.Show();
         if (inicio.Digitalizar && _rapida is { } rapida)
             Dispatcher.BeginInvoke(new Action(rapida.Acionar), DispatcherPriority.ContextIdle);

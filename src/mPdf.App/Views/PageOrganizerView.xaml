@@ -107,8 +107,8 @@
         </Border>
 
         <!-- ░░░ GRADE DE PÁGINAS ░░░ -->
-        <ScrollViewer VerticalScrollBarVisibility="Auto" Background="{DynamicResource Cor.FundoViewer}">
-            <ItemsControl ItemsSource="{Binding Organizer.Pages}" Margin="24,22" Focusable="False">
+        <ScrollViewer x:Name="GradeScrollViewer" VerticalScrollBarVisibility="Auto" Background="{DynamicResource Cor.FundoViewer}">
+            <ItemsControl x:Name="Grade" ItemsSource="{Binding Organizer.Pages}" Margin="24,22" Focusable="False">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
                         <WrapPanel/>

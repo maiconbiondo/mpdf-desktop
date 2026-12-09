@@ -21,6 +21,17 @@ public partial class MainWindow : Window
 
     public MainWindow() : this(null) { }
 
+    /// Faixa do convite visível: dispara LiveRegionChanged no texto (AutomationProperties.LiveSetting=Polite no XAML).
+    private void AnunciarConvite()
+    {
+        try
+        {
+            var peer = System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(ConviteLeitorPadraoTexto);
+            peer?.RaiseAutomationEvent(System.Windows.Automation.Peers.AutomationEvents.LiveRegionChanged);
+        }
+        catch (Exception ex) { CrashLog.Append(ex); }
+    }
+
     /// Digitalizar (Tarefa 5): sondas/testes injetam um `MainViewModel` com fakes (ex.: o diálogo de digitalização)
     /// para provar a fiação REAL da janela (botões, atalhos). Produção usa o construtor sem argumentos.
     internal MainWindow(MainViewModel? viewModel)
@@ -30,6 +41,8 @@ public partial class MainWindow : Window
         // aplicada no SourceInitialized (antes da 1ª pintura) e reaplicada ao vivo na troca de tema do
         // SO. Melhor-esforço: qualquer falha nativa é ignorada (ver TemaBarraTituloNativa).
         TemaBarraTituloNativa.Conectar(this);
+        // v2.22.0 (revisão M9): a faixa do convite surge sem o leitor de tela saber — anuncia ao aparecer (região viva).
+        ConviteLeitorPadraoBanner.IsVisibleChanged += (_, e) => { if (e.NewValue is true) AnunciarConvite(); };
         // Rider (revisão pós-Task 4, Plano 3a): varredura best-effort de pastas ÓRFÃS de undo/redo
         // (%TEMP%\mPDF\undo-*, mais de 24h) deixadas por sessões que crasharam/perderam energia antes
         // do Dispose rodar — ver doc XML de DocumentSession.SweepOrphanUndoSpillDirectories. try/catch
@@ -83,6 +96,10 @@ public partial class MainWindow : Window
         // Ctrl+F abre/foca a barra de busca (Task 5) da aba ATIVA — mesma lógica de "sempre a aba
         // corrente" do Ctrl+C acima.
         InputBindings.Add(new KeyBinding(new RelayCommand(OpenSearch), Key.F, ModifierKeys.Control));
+        // Ctrl+G = "Ir para a página" (campo da barra superior, aba ATIVA) — livre: nenhum outro atalho usa G.
+        // O atalho global da Digitalização rápida não pode ser Ctrl+G (nem outro atalho desta janela): a captura
+        // recusa (AtalhoTeclado.AtalhosDoApp), senão o Windows consumiria a tecla antes do mPDF.
+        InputBindings.Add(new KeyBinding(new RelayCommand(FocarIrParaPagina), Key.G, ModifierKeys.Control));
         // Ctrl+Z/Ctrl+Y desfazem/refazem na aba ATIVA (Task 4, Plano 3a) — UndoCommand/RedoCommand
         // vivem no DocumentViewModel (pilha de undo/redo é POR DOCUMENTO), então não dá pra fazer
         // `new KeyBinding(ViewModel.SelectedDocument.UndoCommand, ...)` uma vez só no construtor
@@ -101,6 +118,66 @@ public partial class MainWindow : Window
         // é o MESMO SelectedDocument da aba corrente (ver MainWindow.xaml), então não há ambiguidade de
         // "qual aba" aqui, diferente de CopySelectedText/OpenSearch que leem o VM antes de agir.
         ThumbnailsRail.ThumbnailClicked += pageIndex => CurrentViewer()?.ScrollToPage(pageIndex);
+        // Ir para a página: Esc no campo devolve o foco ao documento; o layout responsivo da barra
+        // superior é recalculado sempre que a barra, um dos grupos ou o próprio navegador mudam de tamanho.
+        NavegadorPagina.DevolverFocoAoDocumento += DevolverFocoAoDocumento;
+        NavegadorPaginaFlutuante.DevolverFocoAoDocumento += () => { IrParaPaginaPopup.IsOpen = false; DevolverFocoAoDocumento(); };
+        NavegadorPaginaFlutuante.Confirmado += () => { IrParaPaginaPopup.IsOpen = false; DevolverFocoAoDocumento(); };
+        CommandBarGrid.SizeChanged += (_, _) => AjustarBarraSuperior();
+        CommandBarLeft.SizeChanged += (_, _) => AjustarBarraSuperior();
+        CommandBarRight.SizeChanged += (_, _) => AjustarBarraSuperior();
+        NavegadorPagina.RotuloTotal.SizeChanged += (_, _) => AjustarBarraSuperior();
+        NavegadorPagina.IsVisibleChanged += (_, _) => AjustarBarraSuperior();
+    }
+
+    private void FocarIrParaPagina()
+    {
+        if (ViewModel.SelectedDocument is null) return;
+        // Não rouba o foco de outra caixa de texto (busca, edição de texto no leitor): Ctrl+G ali não faz nada.
+        if (Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase caixa
+            && caixa != NavegadorPagina.Campo && caixa != NavegadorPaginaFlutuante.Campo) return;
+        if (NavegadorPagina.FocarESelecionar()) return;
+        if (NavegadorPagina.Campo.IsVisible) return;
+        // O campo da barra não cabe (janela estreita): campo flutuante logo abaixo da barra.
+        IrParaPaginaPopup.IsOpen = true;
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,
+            () => NavegadorPaginaFlutuante.FocarESelecionar());
+    }
+
+    private void DevolverFocoAoDocumento()
+    {
+        if (CurrentViewer() is { IsVisible: true } leitor) leitor.PageList.Focus();
+        else Keyboard.ClearFocus();
+    }
+
+    // Largura do rótulo "Assinar em lote" (+ margem), lembrada enquanto ele está visível: com o rótulo
+    // recolhido, o grupo esquerdo "cheio" é o atual + isto.
+    private double _larguraRotuloLote;
+
+    /// Ir para a página: a barra superior é cheia (na largura de projeto, 1200px, sobram ~35px entre os
+    /// grupos). Escolhe quanto do navegador cabe no espaço do meio — ver `NavegadorPaginaLayout`.
+    private void AjustarBarraSuperior()
+    {
+        if (RotuloAssinarEmLote.Visibility == Visibility.Visible && RotuloAssinarEmLote.ActualWidth > 0)
+            _larguraRotuloLote = RotuloAssinarEmLote.ActualWidth + RotuloAssinarEmLote.Margin.Left + RotuloAssinarEmLote.Margin.Right;
+
+        if (NavegadorPagina.Visibility != Visibility.Visible)
+        {
+            RotuloAssinarEmLote.Visibility = Visibility.Visible;
+            return;
+        }
+
+        double esquerdaCheia = CommandBarLeft.ActualWidth
+            + (RotuloAssinarEmLote.Visibility == Visibility.Visible ? 0 : _larguraRotuloLote);
+        double livre = CommandBarGrid.ActualWidth - esquerdaCheia - CommandBarRight.ActualWidth;
+        var (nivel, recolherRotulo, cabe) = Views.NavegadorPaginaLayout.Escolher(livre,
+            NavegadorPagina.LarguraNecessaria(Views.NivelNavegador.Completo),
+            NavegadorPagina.LarguraNecessaria(Views.NivelNavegador.SemExtremos),
+            NavegadorPagina.LarguraNecessaria(Views.NivelNavegador.SoCampo),
+            _larguraRotuloLote);
+        NavegadorPagina.AplicarNivel(nivel);
+        NavegadorPagina.Oculto = !cabe;
+        RotuloAssinarEmLote.Visibility = recolherRotulo ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void OpenSearch()

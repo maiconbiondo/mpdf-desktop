@@ -15,6 +15,18 @@ public partial class PageOrganizerView : UserControl
     public PageOrganizerView()
     {
         InitializeComponent();
+        // Ir para a página no modo organizador: o salto do campo da barra traz a miniatura pedida à vista.
+        DataContextChanged += (_, e) =>
+        {
+            if (e.OldValue is DocumentViewModel antigo) antigo.OrganizerPaginaPedida -= MostrarPagina;
+            if (e.NewValue is DocumentViewModel novo) novo.OrganizerPaginaPedida += MostrarPagina;
+        };
+    }
+
+    private void MostrarPagina(int indice)
+    {
+        Grade.UpdateLayout();
+        if (Grade.ItemContainerGenerator.ContainerFromIndex(indice) is FrameworkElement celula) celula.BringIntoView();
     }
 
     // Plano 14 (Task 5): "Concluir" fecha o organizador — seta IsOrganizerOpen=false no MESMO

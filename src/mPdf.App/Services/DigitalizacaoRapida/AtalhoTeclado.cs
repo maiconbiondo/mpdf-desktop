@@ -24,6 +24,25 @@ public sealed record AtalhoTeclado(ModificadoresDoAtalho Modificadores, Key Tecl
 {
     public const string ErroSemModificador = "Use Ctrl, Alt ou Win junto com a tecla.";
 
+    /// Atalhos da própria janela do mPDF (MainWindow): registrados como atalho GLOBAL, o Windows consumiria a tecla
+    /// antes do app e o comando do mPDF pararia de funcionar sem aviso (ex.: Ctrl+G = Ir para a página).
+    public static IReadOnlyCollection<AtalhoTeclado> AtalhosDoApp { get; } = new[]
+    {
+        new AtalhoTeclado(ModificadoresDoAtalho.Ctrl, Key.O),
+        new AtalhoTeclado(ModificadoresDoAtalho.Ctrl, Key.S),
+        new AtalhoTeclado(ModificadoresDoAtalho.Ctrl, Key.P),
+        new AtalhoTeclado(ModificadoresDoAtalho.Ctrl, Key.F),
+        new AtalhoTeclado(ModificadoresDoAtalho.Ctrl, Key.G),
+        new AtalhoTeclado(ModificadoresDoAtalho.Ctrl, Key.Z),
+        new AtalhoTeclado(ModificadoresDoAtalho.Ctrl, Key.Y),
+        new AtalhoTeclado(ModificadoresDoAtalho.Ctrl, Key.C),
+        new AtalhoTeclado(ModificadoresDoAtalho.Ctrl, Key.V),
+        new AtalhoTeclado(ModificadoresDoAtalho.Ctrl | ModificadoresDoAtalho.Shift, Key.S),
+        new AtalhoTeclado(ModificadoresDoAtalho.Ctrl | ModificadoresDoAtalho.Shift, Key.D),
+    };
+
+    public static string ErroAtalhoDoApp(AtalhoTeclado a) => $"{a} é um atalho do próprio mPDF. Escolha outro.";
+
     /// Ctrl+Alt+D (decisão aprovada; Ctrl+Shift+D fica para o atalho interno "Digitalizar…" da janela).
     public static AtalhoTeclado Padrao { get; } = new(ModificadoresDoAtalho.Ctrl | ModificadoresDoAtalho.Alt, Key.D);
 
@@ -82,7 +101,9 @@ public sealed record AtalhoTeclado(ModificadoresDoAtalho Modificadores, Key Tecl
             return new CapturaDeAtalho(null, null, parcial.Replace("None", "…", StringComparison.Ordinal));
         }
         if (!Valido(mods, tecla)) return new CapturaDeAtalho(null, ErroSemModificador, null);
-        return new CapturaDeAtalho(new AtalhoTeclado(mods, tecla), null, null);
+        var atalho = new AtalhoTeclado(mods, tecla);
+        if (AtalhosDoApp.Contains(atalho)) return new CapturaDeAtalho(null, ErroAtalhoDoApp(atalho), null);
+        return new CapturaDeAtalho(atalho, null, null);
     }
 
     private static bool EhModificador(Key k) => k is Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt
