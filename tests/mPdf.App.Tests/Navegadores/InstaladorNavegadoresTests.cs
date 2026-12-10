@@ -6,8 +6,8 @@ using Xunit;
 namespace mPdf.App.Tests.Navegadores;
 
 /// Varredura estrutural do `mpdf.iss` (estilo de InstaladorContextPrintTests/SilentUpdateInstallerTests): a task
-/// "navegadores" existe e vem MARCADA (sem `unchecked`/`checkedonce`: o Inno dá a uma task nova, ausente das listas
-/// "Selected/Deselected Tasks" da instalação anterior, o estado padrão — inclusive no /VERYSILENT do RMM); o `[Run]`
+/// "navegadores" existe e vem DESMARCADA (v2.22.1: em vários sites é preferível o leitor do navegador; quem quiser liga
+/// em Configurações ou pelo RMM com `--navegadores=ligar`); o `[Run]`
 /// aplica pelo próprio exe (`instalacao`, que respeita quem desligou) elevado e escondido; o `[UninstallRun]` desliga;
 /// a chave da posse sai na desinstalação.
 public class InstaladorNavegadoresTests
@@ -27,11 +27,11 @@ public class InstaladorNavegadoresTests
     }
 
     [Fact]
-    public void Task_Navegadores_ExisteMarcadaPorPadrao()
+    public void Task_Navegadores_ExisteDesmarcadaPorPadrao()
     {
         var linha = Secao("Tasks").Split('\n').Single(l => l.Contains("Name: \"navegadores\""));
         Assert.Contains("Abrir PDFs clicados no navegador com o mPDF (Chrome, Edge, Firefox, Brave)", linha);
-        Assert.DoesNotContain("unchecked", linha);
+        Assert.Matches(@"Flags:\s*unchecked\b", linha);
         Assert.DoesNotContain("checkedonce", linha);
     }
 

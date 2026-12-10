@@ -134,13 +134,13 @@ Name: "contextprint"; Description: "Adicionar ""Imprimir com mPDF"" ao menu do b
 Name: "converterpdf"; Description: "Adicionar ""Converter em PDF com mPDF"" ao menu do botão direito em imagens e textos"; GroupDescription: "Integração com o Windows:"
 ; v2.22.0 (navegadores): politicas de maquina que fazem Chrome/Edge/Firefox/Brave BAIXAREM o PDF e o entregarem ao leitor
 ; padrao do Windows (a pessoa ainda escolhe o mPDF como padrao uma vez - o Windows nao deixa programa nenhum se declarar
-; padrao). Marcada por padrao, sem `checkedonce`: numa atualizacao, o Inno da a uma task NOVA (ausente das listas
-; "Inno Setup: Selected/Deselected Tasks" gravadas pela instalacao anterior) o estado padrao - marcada - inclusive no
-; /VERYSILENT do RMM; quem a desmarcar uma vez fica com ela desmarcada nas proximas (UsePreviousTasks). Quem aplica e o
+; padrao). DESMARCADA por padrao desde a v2.22.1: no uso real, em varios sites e preferivel o leitor do proprio
+; navegador; quem quiser liga em Configuracoes ou pelo RMM (`--navegadores=ligar`). Numa atualizacao o Inno mantem a
+; escolha da instalacao anterior (UsePreviousTasks); de uma versao sem a task, vale o padrao (desmarcada). Quem aplica e o
 ; proprio exe (secao [Run] abaixo), nao o [Registry]: so ele sabe a regra de posse (nao sobrescrever politica de outro
 ; administrador) e a marca de "desligado pelo usuario".
 ; Depende da task fileassoc (ver o [Run]): marcar so "navegadores" nao aplica nada.
-Name: "navegadores"; Description: "Abrir PDFs clicados no navegador com o mPDF (Chrome, Edge, Firefox, Brave)"; GroupDescription: "Integração com o Windows:"
+Name: "navegadores"; Description: "Abrir PDFs clicados no navegador com o mPDF (Chrome, Edge, Firefox, Brave)"; GroupDescription: "Integração com o Windows:"; Flags: unchecked
 
 [Files]
 ; Publicacao self-contained completa (mPdf.App.exe + runtime .NET + pdfium.dll nativo).
