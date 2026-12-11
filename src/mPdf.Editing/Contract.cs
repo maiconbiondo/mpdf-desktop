@@ -209,6 +209,39 @@ public sealed record AnnotationData
     /// mão) mantém a largura em qualquer edição (letra a mais, negrito, fonte); mover/colar/replicar relêem a anotação
     /// (`false`) e também a mantêm. Ignorado nos demais kinds e em FreeText com NoRotate numa página girada.
     public bool AjustarLarguraAoTexto { get; init; }
+
+    /// Caixa de texto (v2.23): ALINHAMENTO do texto dentro da caixa — gravado como `/Q` (0/1/2, PDF 32000 §12.5.6.6;
+    /// Esquerda = sem `/Q`, o padrão do spec) e desenhado no /AP em todos os ramos (legado, NoRotate, girado). Ao LER,
+    /// o `/Q` da anotação (ausente ou inválido = Esquerda) — caixa de outro programa com /Q 2 chega como Direita e o
+    /// lift a mantém. Também ancora o alargamento da edição (`AjustarLarguraAoTexto`): Esquerda cresce no sentido da
+    /// leitura, Direita no sentido contrário (fim da linha fixo), Centro para os dois lados. Só FreeText.
+    public AlinhamentoTexto Alinhamento { get; init; }
+
+    /// CAIXA DE TEXTO NOVA que ABRAÇA o texto (v2.23) — só um PEDIDO para `AddAnnotation`, nunca gravado
+    /// (`ReadAnnotations` devolve `false`). Com `true` (FreeText): a caixa fica do tamanho do texto — largura = a linha
+    /// mais longa (`LarguraDaLinhaMaisLonga`) + 1 pt de folga, até a borda da página exibida − 18 pt no sentido da
+    /// leitura (acima disso a linha quebra); altura = a do texto quebrado nessa largura. Pode ENCOLHER a caixa pedida.
+    /// O canto superior-esquerdo DO CONTEÚDO (o clique) fica parado — exceto perto da borda: um texto que cabe numa linha
+    /// dentro das margens da página recua para dentro em vez de quebrar (texto que quebra de qualquer jeito usa ao menos
+    /// metade da largura útil); se a caixa não couber até o rodapé, sobe. Largura mínima SEMPRE: a de um "W" na
+    /// formatação + padding + 1 pt; texto vazio/só espaços = largura mínima × uma linha. Em conteúdo girado, nas direções
+    /// do conteúdo. Ignorado nos demais kinds e em FreeText com NoRotate numa página girada.
+    public bool EncaixarNoTexto { get; init; }
+
+    /// ALTURA EXATA DO TEXTO (v2.23, alça de largura da caixa de texto) — só um PEDIDO, nunca gravado. Com `true`
+    /// (FreeText): a altura (do conteúdo) passa a ser exatamente a do texto quebrado na largura atual — pode crescer E
+    /// encolher —, com o topo do conteúdo parado; se não couber até o rodapé da página exibida, a caixa sobe. A largura
+    /// não muda. Texto vazio = uma linha. Vale também para FreeText com NoRotate numa página girada (frame exibido).
+    public bool AjustarAlturaAoTexto { get; init; }
+}
+
+/// Alinhamento do texto da caixa de texto (`AnnotationData.Alinhamento`) — os valores são os do `/Q` do PDF.
+/// Justificado não existe no `/Q`, por isso fica fora.
+public enum AlinhamentoTexto
+{
+    Esquerda = 0,
+    Centro = 1,
+    Direita = 2,
 }
 
 /// Tipo de campo de formulário (AcroForm), Task 1 do Plano 3c — neutro, nenhum tipo iText

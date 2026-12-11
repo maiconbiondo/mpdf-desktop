@@ -100,6 +100,8 @@ internal sealed class PdfEditor : IPdfEditor
                         // Fix round 2: formatação do FreeText (tamanho/negrito/itálico/família + cor do texto quando não
                         // há /C) — sem isso todo lift do App reescrevia a caixa em 12 pt Helvetica normal.
                         if (kind == AnnotationKind.FreeText) { var d0 = data; data = Opcional(() => WithFreeTextFormat(d0, annot)) ?? data; }
+                        // v2.23: alinhamento do texto (/Q; ausente ou inválido = Esquerda).
+                        if (kind == AnnotationKind.FreeText) data = data with { Alinhamento = ReadAlinhamento(annot) };
                         data = data with { Flags = Opcional(() => annot.GetPdfObject().GetAsNumber(PdfName.F)?.IntValue()) };
                         // Revisão F1 (E5): NoRotate em página girada — bbox = onde o PDFium desenha (ver `NoRotateDesenhado`).
                         if (NoRotateGirada(data.Flags, data.Kind, frame))
@@ -223,8 +225,21 @@ internal sealed class PdfEditor : IPdfEditor
                 // CAIXA DE TEXTO que alarga para caber a linha (pedido explícito do App ao criar/editar — ver
                 // `AnnotationData.AjustarLarguraAoTexto`): no frame EXIBIDO, antes de qualquer conversão; o crescimento
                 // de ALTURA abaixo já mede na largura nova. Sem o pedido nada muda (pins de rotação 0 intactos).
-                if (annotation.Kind == AnnotationKind.FreeText && annotation.AjustarLarguraAoTexto && !noRotate)
-                    annotation = AlargarCaixaDeTexto(doc, annotation, contentRot, frame);
+                // v2.23: caixa NOVA abraça o texto (`EncaixarNoTexto`), alargar ancorado no alinhamento, e a altura
+                // exata do texto depois da alça de largura (`AjustarAlturaAoTexto`) — tudo no frame do CONTEÚDO.
+                if (annotation.Kind == AnnotationKind.FreeText && !noRotate)
+                {
+                    if (annotation.EncaixarNoTexto)
+                        annotation = EncaixarCaixaNoTexto(doc, annotation, contentRot, frame);
+                    else if (annotation.AjustarLarguraAoTexto)
+                        annotation = AlargarCaixaDeTexto(doc, annotation, contentRot, frame);
+                    if (annotation.EncaixarNoTexto || annotation.AjustarAlturaAoTexto)
+                        annotation = AlturaExataDoTexto(doc, annotation, contentRot, frame);
+                }
+                // Revisão (item 5): NoRotate em página girada — o conteúdo aparece EM PÉ na tela (o bbox do contrato é onde
+                // aparece), então a altura exata da alça de largura vale direto no frame exibido, sem rotação de conteúdo.
+                else if (annotation.Kind == AnnotationKind.FreeText && annotation.AjustarAlturaAoTexto)
+                    annotation = AlturaExataDoTexto(doc, annotation, 0, frame);
                 Rectangle bbox;
                 float[]? quadPoints = null; // null = BuildQuadPoints (rotação 0)
                 var displayed = annotation; // geometria no frame EXIBIDO (o contrato), antes da conversão
@@ -330,6 +345,9 @@ internal sealed class PdfEditor : IPdfEditor
                     // "/Courier-Oblique" para Helvetica itálico (medido) — a formatação lida de volta viraria Courier.
                     freeText.GetPdfObject().Put(PdfName.DA, new PdfString(BuildFreeTextDa(
                         StandardFontNameFor(annotation.FontFamily, annotation.Bold, annotation.Italic), fontSize, fr, fg, fb)));
+                    // v2.23: /Q (alinhamento). Esquerda = padrão do spec = sem /Q (caixas à esquerda saem como antes).
+                    if (annotation.Alinhamento is AlinhamentoTexto.Centro or AlinhamentoTexto.Direita)
+                        freeText.GetPdfObject().Put(PdfName.Q, new PdfNumber((int)annotation.Alinhamento));
 
                     // /AP /N (RENDERIZAÇÃO): sem uma appearance stream explícita, o PDFium (motor deste
                     // app) NÃO sintetiza o texto do FreeText a partir do /DA — a caixa saía VAZIA na tela
@@ -358,7 +376,13 @@ internal sealed class PdfEditor : IPdfEditor
                             .SetFontColor(textColor)
                             .SetMargin(0)
                             .SetPadding(2)
-                            .SetMultipliedLeading(1.05f));
+                            .SetMultipliedLeading(1.05f)
+                            .SetTextAlignment(annotation.Alinhamento switch
+                            {
+                                AlinhamentoTexto.Centro => iText.Layout.Properties.TextAlignment.CENTER,
+                                AlinhamentoTexto.Direita => iText.Layout.Properties.TextAlignment.RIGHT,
+                                _ => iText.Layout.Properties.TextAlignment.LEFT,
+                            }));
                     }
                     freeText.SetNormalAppearance(textAppearance.GetPdfObject());
                 }
@@ -1404,29 +1428,120 @@ internal sealed class PdfEditor : IPdfEditor
     /// Folga até a borda da página exibida quando a caixa de texto alarga (`AjustarLarguraAoTexto`).
     internal const double MargemCaixaTextoPt = 18;
 
-    /// Caixa de texto (frame EXIBIDO) alargada na direção da LEITURA para caber a linha mais longa — 0° = para a
-    /// direita na tela, 90° = para baixo, 180° = para a esquerda, 270° = para cima —, até a borda da página exibida
-    /// menos `MargemCaixaTextoPt`. Nunca estreita (uma caixa já larga, ou já além do limite, fica como está).
+    /// Caixa no frame do CONTEÚDO (v2.23): `U` = sentido da leitura, `V` = "para cima" do texto — U0 é o começo da
+    /// linha, V1 o topo do texto. 0° = (x, y); 90° = (−y, x); 180° = (−x, −y); 270° = (y, −x) — as mesmas direções de
+    /// `AlargarCaixaDeTexto`/`GrowRotatedFreeText` (90°: o texto corre para baixo, o topo dele fica à direita na tela).
+    private readonly record struct CaixaDoConteudo(double U0, double U1, double V0, double V1);
+
+    private static CaixaDoConteudo ParaConteudo(double l, double b, double r, double t, int rot) => rot switch
+    {
+        90 => new(-t, -b, l, r),
+        180 => new(-r, -l, -t, -b),
+        270 => new(b, t, -r, -l),
+        _ => new(l, r, b, t),
+    };
+
+    private static AnnotationData DoConteudo(AnnotationData d, CaixaDoConteudo c, int rot) => rot switch
+    {
+        90 => d with { TopPt = -c.U0, BottomPt = -c.U1, LeftPt = c.V0, RightPt = c.V1 },
+        180 => d with { RightPt = -c.U0, LeftPt = -c.U1, TopPt = -c.V0, BottomPt = -c.V1 },
+        270 => d with { BottomPt = c.U0, TopPt = c.U1, RightPt = -c.V0, LeftPt = -c.V1 },
+        _ => d with { LeftPt = c.U0, RightPt = c.U1, BottomPt = c.V0, TopPt = c.V1 },
+    };
+
+    private static CaixaDoConteudo PaginaNoConteudo(DisplayFrame frame, int rot) =>
+        ParaConteudo(0, 0, frame.DisplayedWidth, frame.DisplayedHeight, rot);
+
+    /// Caixa de texto (frame EXIBIDO) alargada para caber a linha mais longa, ancorada pelo ALINHAMENTO (v2.23) no
+    /// frame do conteúdo: Esquerda cresce no sentido da leitura (0° = para a direita na tela, 90° = para baixo, 180° =
+    /// para a esquerda, 270° = para cima) até a borda da página exibida − `MargemCaixaTextoPt`; Direita cresce no
+    /// sentido contrário (o fim da linha fica) até a outra borda − a margem; Centro cresce para os dois lados (centro
+    /// fixo) até a largura da página − 2 margens, deslocando para dentro se encostar numa margem. Nunca estreita.
     private static AnnotationData AlargarCaixaDeTexto(PdfDocument doc, AnnotationData d, int contentRot, DisplayFrame frame)
     {
-        var (cw, _) = DisplayFrame.ContentSize(contentRot, d.RightPt - d.LeftPt, d.TopPt - d.BottomPt);
+        var c = ParaConteudo(d.LeftPt, d.BottomPt, d.RightPt, d.TopPt, contentRot);
+        var pg = PaginaNoConteudo(frame, contentRot);
+        double cw = c.U1 - c.U0;
         const double m = MargemCaixaTextoPt;
-        double disponivel = contentRot switch
+        switch (d.Alinhamento)
         {
-            90 => d.TopPt - m,
-            180 => d.RightPt - m,
-            270 => frame.DisplayedHeight - m - d.BottomPt,
-            _ => frame.DisplayedWidth - m - d.LeftPt,
-        };
-        double w = LarguraParaCaberTexto(doc, d, cw, disponivel);
-        if (w <= cw) return d;
-        return contentRot switch
+            case AlinhamentoTexto.Direita:
+            {
+                double w = LarguraParaCaberTexto(doc, d, cw, c.U1 - (pg.U0 + m));
+                return w <= cw ? d : DoConteudo(d, c with { U0 = c.U1 - w }, contentRot);
+            }
+            case AlinhamentoTexto.Centro:
+            {
+                double w = LarguraParaCaberTexto(doc, d, cw, Math.Max(cw, pg.U1 - pg.U0 - 2 * m));
+                if (w <= cw) return d;
+                double lo = Math.Min(c.U0, pg.U0 + m), hi = Math.Max(c.U1, pg.U1 - m); // nunca "puxa" uma borda já além
+                double centro = (c.U0 + c.U1) / 2, u0 = centro - w / 2, u1 = centro + w / 2;
+                if (u0 < lo) { u1 += lo - u0; u0 = lo; }
+                if (u1 > hi) { u0 -= u1 - hi; u1 = hi; }
+                u0 = Math.Min(Math.Max(u0, lo), c.U0);
+                u1 = Math.Max(u1, c.U1);
+                return DoConteudo(d, c with { U0 = u0, U1 = u1 }, contentRot);
+            }
+            default:
+            {
+                double w = LarguraParaCaberTexto(doc, d, cw, pg.U1 - m - c.U0);
+                return w <= cw ? d : DoConteudo(d, c with { U1 = c.U0 + w }, contentRot);
+            }
+        }
+    }
+
+    /// Caixa NOVA do tamanho do texto (`AnnotationData.EncaixarNoTexto`, v2.23) — só a LARGURA aqui (a altura vem de
+    /// `AlturaExataDoTexto` logo depois): a linha mais longa + 1 pt, nunca menor que a largura mínima (`LarguraMinima`;
+    /// texto vazio = a mínima), a partir do começo da linha (o clique), limitada à borda da página exibida −
+    /// `MargemCaixaTextoPt`. Revisão (clique perto da borda): se o texto cabe numa linha dentro das margens da página
+    /// mas não a partir do clique, a caixa RECUA para dentro (até a margem oposta) em vez de quebrar a palavra. Texto que
+    /// quebra de qualquer jeito fica ancorado no clique e quebra na largura até a margem — exceto se essa largura for
+    /// menor que metade da largura útil da página: aí usa a metade e recua (nunca uma coluna de letras empilhadas).
+    private static AnnotationData EncaixarCaixaNoTexto(PdfDocument doc, AnnotationData d, int contentRot, DisplayFrame frame)
+    {
+        const double m = MargemCaixaTextoPt;
+        var c = ParaConteudo(d.LeftPt, d.BottomPt, d.RightPt, d.TopPt, contentRot);
+        var pg = PaginaNoConteudo(frame, contentRot);
+        double pagina = pg.U1 - pg.U0;
+        double minima = Math.Min(LarguraMinima(doc, d), pagina);
+        double util = Math.Max(minima, pagina - 2 * m);            // largura útil: a página menos as 2 margens
+        double desejada = Math.Max(MedirLinhaMaisLonga(doc, d) + 1, minima);
+        double ateAMargem = pg.U1 - m - c.U0;                      // do clique até a margem direita (do conteúdo)
+        double w = desejada <= util
+            ? desejada                                             // cabe numa linha: recua se precisar
+            : Math.Max(ateAMargem, util / 2);                      // quebra de qualquer jeito
+        w = Math.Min(Math.Max(w, minima), util);
+        double u0 = c.U0;
+        if (u0 + w > pg.U1 - m) u0 = Math.Max(pg.U0 + m, pg.U1 - m - w);
+        u0 = Math.Max(pg.U0, Math.Min(u0, pg.U1 - w));
+        return DoConteudo(d, c with { U0 = u0, U1 = u0 + w }, contentRot);
+    }
+
+    /// Largura mínima de uma caixa de texto (v2.23): um "W" na formatação dela + o padding + 1 pt de folga — o que
+    /// `LarguraDaLinhaMaisLonga` mede para "W", + 1.
+    private static double LarguraMinima(PdfDocument doc, AnnotationData d) =>
+        MedirLinhaMaisLonga(doc, d with { Content = "W" }) + 1;
+
+    /// Altura (do conteúdo) = exatamente a do texto quebrado na largura atual (v2.23) — cresce ou encolhe, topo do
+    /// conteúdo parado. Se não couber até o rodapé da página exibida, a caixa SOBE para caber inteira (caixa nova e
+    /// alça de largura — revisão: nunca corta o texto em silêncio). Texto vazio/só espaços = a altura de uma linha (de
+    /// um "W"). Nada cabe na largura = a caixa fica.
+    private static AnnotationData AlturaExataDoTexto(PdfDocument doc, AnnotationData d, int contentRot, DisplayFrame frame)
+    {
+        var c = ParaConteudo(d.LeftPt, d.BottomPt, d.RightPt, d.TopPt, contentRot);
+        float largura = (float)(c.U1 - c.U0);
+        float? medida = TextoDaCaixa(d.Content).Trim().Length == 0
+            ? MedirAlturaDoTexto(doc, d with { Content = "W" }, largura)
+            : MedirAlturaDoTexto(doc, d, largura);
+        if (medida is not { } h) return d;
+        var pg = PaginaNoConteudo(frame, contentRot);
+        double v1 = c.V1, v0 = v1 - h;
+        if (v0 < pg.V0)
         {
-            90 => d with { BottomPt = d.TopPt - w },
-            180 => d with { LeftPt = d.RightPt - w },
-            270 => d with { TopPt = d.BottomPt + w },
-            _ => d with { RightPt = d.LeftPt + w },
-        };
+            v1 = Math.Min(pg.V1, pg.V0 + h);
+            v0 = pg.V0;
+        }
+        return DoConteudo(d, c with { V0 = v0, V1 = v1 }, contentRot);
     }
 
     /// Largura (pt) em que o texto da caixa cabe SEM quebra automática — a largura máxima do mesmo Paragraph do /AP
@@ -1777,9 +1892,22 @@ internal sealed class PdfEditor : IPdfEditor
     /// nada (só serve de parent de layout) — objeto inalcançável, o escritor do iText não o serializa.
     private static Rectangle GrowFreeTextBoxToFitText(PdfDocument doc, AnnotationData a, Rectangle bbox, float minBottom)
     {
-        string content = TextoDaCaixa(a.Content);
         float width = bbox.GetWidth();
-        if (content.Length == 0 || width <= 0f) return bbox;
+        if (MedirAlturaDoTexto(doc, a, width) is not { } needed) return bbox;
+        if (needed <= bbox.GetHeight()) return bbox;
+        float top = bbox.GetTop();
+        float newBottom = Math.Max(minBottom, top - needed);
+        return new Rectangle(bbox.GetLeft(), newBottom, width, top - newBottom);
+    }
+
+    /// Altura ocupada pelo MESMO Paragraph do /AP (fonte/tamanho/padding/leading) quebrado na largura `width`, com altura
+    /// "infinita". `null` = texto vazio, largura ≤ 0, ou nem um glifo + o padding cabe na largura (revisão F1/E2: o
+    /// iText devolve NOTHING sem área ocupada — nada a medir, a caixa fica como está; nunca uma NullReferenceException).
+    /// A medição usa um PdfFormXObject NÃO referenciado (só parent de layout) — o escritor do iText não o serializa.
+    private static float? MedirAlturaDoTexto(PdfDocument doc, AnnotationData a, float width)
+    {
+        string content = TextoDaCaixa(a.Content);
+        if (content.Length == 0 || width <= 0f) return null;
 
         float fontSize = a.FontSizePt is > 0 ? (float)a.FontSizePt.Value : 12f;
         var pdfFont = PdfFontFactory.CreateFont(StandardFontNameFor(a.FontFamily, a.Bold, a.Italic));
@@ -1787,25 +1915,13 @@ internal sealed class PdfEditor : IPdfEditor
             .SetFont(pdfFont).SetFontSize(fontSize).SetMargin(0).SetPadding(2).SetMultipliedLeading(1.05f);
 
         const float infinite = 100000f;
-        float needed;
         var measureBox = new PdfFormXObject(new Rectangle(0, 0, width, infinite));
-        using (var canvas = new iText.Layout.Canvas(measureBox, doc))
-        {
-            var renderer = para.CreateRendererSubTree().SetParent(canvas.GetRenderer());
-            var result = renderer.Layout(new iText.Layout.Layout.LayoutContext(
-                new iText.Layout.Layout.LayoutArea(1, new Rectangle(0, 0, width, infinite))));
-            // Revisão F1 (E2): nem um glifo + o padding cabe na largura (caixa estreita; conteúdo girado 90/270
-            // redimensionado à altura exibida mínima) → o iText devolve NOTHING sem área ocupada. Nada a medir: a
-            // caixa fica como está (o /AP recorta o que não couber) — nunca uma NullReferenceException crua.
-            var area = result.GetStatus() == iText.Layout.Layout.LayoutResult.NOTHING ? null : result.GetOccupiedArea();
-            if (area is null) return bbox;
-            needed = area.GetBBox().GetHeight();
-        }
-
-        if (needed <= bbox.GetHeight()) return bbox;
-        float top = bbox.GetTop();
-        float newBottom = Math.Max(minBottom, top - needed);
-        return new Rectangle(bbox.GetLeft(), newBottom, width, top - newBottom);
+        using var canvas = new iText.Layout.Canvas(measureBox, doc);
+        var renderer = para.CreateRendererSubTree().SetParent(canvas.GetRenderer());
+        var result = renderer.Layout(new iText.Layout.Layout.LayoutContext(
+            new iText.Layout.Layout.LayoutArea(1, new Rectangle(0, 0, width, infinite))));
+        var area = result.GetStatus() == iText.Layout.Layout.LayoutResult.NOTHING ? null : result.GetOccupiedArea();
+        return area?.GetBBox().GetHeight();
     }
 
     /// Texto que a caixa DESENHA e MEDE (revisão M3): espaços no FIM de cada linha saem — o iText os mede ("abc" + 200
@@ -1844,6 +1960,16 @@ internal sealed class PdfEditor : IPdfEditor
             : "Helvetica";
         return (family, n.Contains("bold"), n.Contains("italic") || n.Contains("oblique"));
     }
+
+    /// v2.23: `/Q` do FreeText → alinhamento. Ausente, não numérico ou fora de 0..2 = Esquerda (o padrão do spec).
+    /// Um /Q não inteiro (ex.: 2.5) é inválido — Esquerda, nunca truncado.
+    private static AlinhamentoTexto ReadAlinhamento(PdfAnnotation annot) =>
+        annot.GetPdfObject().GetAsNumber(PdfName.Q)?.GetValue() switch
+        {
+            1.0 => AlinhamentoTexto.Centro,
+            2.0 => AlinhamentoTexto.Direita,
+            _ => AlinhamentoTexto.Esquerda,
+        };
 
     /// Fix round 2: formatação do FreeText lida de volta. Família/negrito/itálico: a fonte do /AP /N que NÓS
     /// desenhamos (`/BaseFont` padrão-14 — a que aparece na tela; também conserta documentos da v2.16, cujo /DA

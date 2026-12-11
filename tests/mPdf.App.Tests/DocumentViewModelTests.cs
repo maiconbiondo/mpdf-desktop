@@ -1258,7 +1258,8 @@ public class DocumentViewModelTests : IDisposable
         Assert.Equal(AnnotationTool.None, d.ActiveTool); // one-shot: desativa sozinha
     }
 
-    [Fact] // FreeText: caixa 200x60pt FIXA (espelho exato do teste acima).
+    [Fact] // FreeText (v2.23): caixa PROVISÓRIA 20x20pt com o canto SUPERIOR-esquerdo no clique + pedido de encaixe
+    // no texto (antes: 200x60pt fixa com o clique no canto inferior-esquerdo — o motor agora dá o tamanho do texto).
     public async Task PlaceAnnotationAtAsync_FreeTextTool_AddsDefaultSizeBox_AppliesEdit_DeactivatesTool()
     {
         var (doc, fake, dialog, _) = BuildForAnnotations();
@@ -1270,8 +1271,9 @@ public class DocumentViewModelTests : IDisposable
 
         var sent = fake.LastAnnotation!;
         Assert.Equal(AnnotationKind.FreeText, sent.Kind);
-        Assert.Equal(50, sent.LeftPt, 0.01); Assert.Equal(500, sent.BottomPt, 0.01);
-        Assert.Equal(250, sent.RightPt, 0.01); Assert.Equal(560, sent.TopPt, 0.01); // 200x60pt
+        Assert.Equal(50, sent.LeftPt, 0.01); Assert.Equal(500, sent.TopPt, 0.01); // canto sup.-esq. no clique
+        Assert.Equal(70, sent.RightPt, 0.01); Assert.Equal(480, sent.BottomPt, 0.01); // 20x20pt provisória
+        Assert.True(sent.EncaixarNoTexto);
         Assert.Equal("meu texto", sent.Content);
         Assert.Equal(AnnotationTool.None, d.ActiveTool);
     }
@@ -1283,7 +1285,7 @@ public class DocumentViewModelTests : IDisposable
         var (doc, fake, dialog, _) = BuildForAnnotations();
         using var d = doc;
         dialog.Result = "perto da borda";
-        d.ActiveTool = AnnotationTool.FreeText; // 200x60pt
+        d.ActiveTool = AnnotationTool.FreeText; // 20x20pt provisória (v2.23; antes 200x60pt)
 
         await d.PlaceAnnotationAtAsync(0, 590, 5); // canto inferior-direito da página
 
@@ -1292,8 +1294,8 @@ public class DocumentViewModelTests : IDisposable
         Assert.True(sent.LeftPt >= -0.01, $"LeftPt {sent.LeftPt} negativo");
         Assert.True(sent.TopPt <= 842.01, $"TopPt {sent.TopPt} extrapolou a altura da página");
         Assert.True(sent.BottomPt >= -0.01, $"BottomPt {sent.BottomPt} negativo");
-        Assert.Equal(200, sent.RightPt - sent.LeftPt, 0.01); // tamanho preservado
-        Assert.Equal(60, sent.TopPt - sent.BottomPt, 0.01);
+        Assert.Equal(20, sent.RightPt - sent.LeftPt, 0.01); // tamanho preservado
+        Assert.Equal(20, sent.TopPt - sent.BottomPt, 0.01);
     }
 
     [Fact] // diálogo cancelado -> nenhum AddAnnotation/ApplyEdit, ferramenta continua ATIVA.

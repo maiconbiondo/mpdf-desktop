@@ -104,6 +104,17 @@ public enum StampBoxHandle
     Left,
 }
 
+/// v2.23: as 2 alças de LARGURA da caixa de texto selecionada, pela borda EXIBIDA que cada uma move. Conteúdo em pé
+/// ou de ponta-cabeça (0/180): Left/Right; conteúdo deitado (90/270 — a página girou depois de anotar): Top/Bottom.
+/// Ver `DocumentViewModel.HitTestFreeTextHandle`/`BeginFreeTextResize`.
+public enum FreeTextHandle
+{
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
 /// Resultado de `DocumentViewModel.ConfirmStampBox()` — página + retângulo final (em pontos de página,
 /// mesma convenção de `PdfQuad`/`VisibleStampSpec`) escolhidos pelo usuário. Task 1 (Plano 8) só expõe
 /// isto pra quem chamar `ConfirmStampBox()` diretamente (teste, ou a View no futuro); o consumo real
@@ -410,13 +421,33 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
     private void UpdateAnnotationSelectionOverlay(AnnotationData? oldValue, AnnotationData? newValue)
     {
         if (oldValue is { } o && o.PageIndex >= 0 && o.PageIndex < Pages.Count)
+        {
             Pages[o.PageIndex].HasAnnotationSelection = false;
+            Pages[o.PageIndex].HasFreeTextHandles = false;
+        }
+        _freeTextResize = null; // trocar a seleção encerra qualquer redimensionamento pendente
         if (newValue is { } n)
         {
             SetAnnotationSelectionRectFor(n);
             if (n.PageIndex >= 0 && n.PageIndex < Pages.Count) Pages[n.PageIndex].HasAnnotationSelection = true;
         }
+        RefreshFreeTextHandles();
     }
+
+    /// v2.23: alças de largura — só na caixa de texto selecionada (com Id: o lift precisa dele) de um documento editável.
+    /// Chamado ao trocar a seleção e quando `CanEdit` muda (revisão, item 7: assinado/XFA detectado depois).
+    private void RefreshFreeTextHandles()
+    {
+        if (SelectedAnnotation is not { } n || n.PageIndex < 0 || n.PageIndex >= Pages.Count) return;
+        var page = Pages[n.PageIndex];
+        page.FreeTextHandlesVertical = RotacaoDeConteudo.TrocaEixos(n.ConteudoRotacaoGraus);
+        page.HasFreeTextHandles = n is { Kind: AnnotationKind.FreeText, Id: not null } && CanEdit;
+    }
+
+    /// Anotação cujo retângulo o overlay de seleção mostra: a prévia do redimensionar pela alça, se houver, senão a
+    /// selecionada — `PageViewModel.ApplyZoom` reprojeta a partir dela (revisão, item 8: zoom no meio do arrasto não
+    /// devolve o overlay à caixa original).
+    internal AnnotationData? SelectionOverlaySource => _freeTextResize?.Atual ?? SelectedAnnotation;
 
     /// Escreve o retângulo de overlay (px de tela) da página de `a` a partir da geometria REAL de `a`
     /// (Left/Bottom/Right/TopPt) — extraído (revisão Opus, I4) porque agora tem 2 chamadores:
@@ -643,6 +674,7 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
     partial void OnIsSignedDocumentChanged(bool value)
     {
         OnPropertyChanged(nameof(CanEdit));
+        RefreshFreeTextHandles(); // v2.23 (revisão, item 7)
         // Task 6 (Plano 3a): CanApplyMarkup também depende de CanEdit. IsSignedDocument começa false e
         // só vira true DEPOIS que a checagem assíncrona de assinatura termina (ver doc XML acima) — se
         // o usuário já tiver selecionado texto ANTES desse resultado chegar, os botões de marca-texto
@@ -686,6 +718,7 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
     partial void OnIsXfaFormChanged(bool value)
     {
         OnPropertyChanged(nameof(CanEdit));
+        RefreshFreeTextHandles(); // v2.23 (revisão, item 7)
         ApplyMarkupCommand.NotifyCanExecuteChanged();
         ToggleStickyNoteToolCommand.NotifyCanExecuteChanged();
         ToggleFreeTextToolCommand.NotifyCanExecuteChanged();
@@ -1669,10 +1702,11 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
     private void ToggleArrowTool() =>
         ActiveTool = ActiveTool == AnnotationTool.Arrow ? AnnotationTool.None : AnnotationTool.Arrow;
 
-    /// Tamanho FIXO (brief, v1) do retângulo colocado por cada ferramenta — StickyNote: ícone 20x20pt;
-    /// FreeText: caixa 200x60pt.
-    private static (double w, double h) FixedSize(AnnotationKind kind) =>
-        kind == AnnotationKind.StickyNote ? (20.0, 20.0) : (200.0, 60.0);
+    /// Tamanho FIXO (brief, v1) do retângulo colocado por cada ferramenta — StickyNote: ícone 20x20pt.
+    /// FreeText (v2.23): caixa PROVISÓRIA 20x20pt com o canto superior-esquerdo no clique — o motor a encaixa no texto
+    /// (`AnnotationData.EncaixarNoTexto`: largura da linha mais longa, altura do texto). Pequena de propósito: perto da
+    /// borda direita/do rodapé o `ClampToPage` quase não desloca o clique.
+    private static (double w, double h) FixedSize(AnnotationKind kind) => (20.0, 20.0); // os 2 kinds: 20x20
 
     /// Desloca (nunca encolhe) um retângulo de tamanho FIXO `w`x`h`, ancorado em `(x, y)` como canto
     /// inferior-esquerdo, pra dentro dos limites `[0, pageWidthPt] x [0, pageHeightPt]` — usado tanto
@@ -1726,12 +1760,15 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
             string content;
             uint? colorArgb;
             double? fontSize = null; bool bold = false, italic = false; string? family = null;
+            var alinhamento = AlinhamentoTexto.Esquerda;
             if (kind == AnnotationKind.FreeText)
             {
+                // v2.23: o app não guarda a última formatação — a caixa nova começa nos defaults (alinhamento Esquerda).
                 var fmt = _annotationDialog.PromptForTextFormatted(title);
                 if (fmt is null) return; // cancelado: ferramenta continua ativa
                 content = fmt.Text; colorArgb = fmt.ColorArgb;
                 fontSize = fmt.FontSizePt; bold = fmt.Bold; italic = fmt.Italic; family = fmt.FontFamily;
+                alinhamento = fmt.Alinhamento;
             }
             else
             {
@@ -1742,7 +1779,11 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
 
             var page = Pages[pageIndex];
             var (w, h) = FixedSize(kind);
-            var (left, bottom, right, top) = ClampToPage(xPt, yPt, w, h, page.WidthPt, page.HeightPt);
+            // Caixa de texto (v2.23): o clique é o canto SUPERIOR-esquerdo (o motor cresce/encolhe a caixa a partir
+            // dele); a nota adesiva continua com o clique no canto inferior-esquerdo do ícone.
+            var (left, bottom, right, top) = kind == AnnotationKind.FreeText
+                ? ClampToPage(xPt, yPt - h, w, h, page.WidthPt, page.HeightPt)
+                : ClampToPage(xPt, yPt, w, h, page.WidthPt, page.HeightPt);
 
             var data = new AnnotationData
             {
@@ -1753,8 +1794,10 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
                 ColorArgb = colorArgb,
                 Author = _config.Autor,
                 FontSizePt = fontSize, Bold = bold, Italic = italic, FontFamily = family,
-                // Caixa de texto nova alarga até caber a linha (até a borda da página − 18 pt) antes de quebrar.
-                AjustarLarguraAoTexto = kind == AnnotationKind.FreeText,
+                Alinhamento = alinhamento,
+                // Caixa de texto nova (v2.23) ABRAÇA o texto: largura da linha mais longa (até a borda da página − 18 pt,
+                // acima disso quebra) e altura do texto — o canto sup.-esq. fica no clique.
+                EncaixarNoTexto = kind == AnnotationKind.FreeText,
             };
 
             byte[]? pdfDepois = await TryAddAnnotationAsync(data);
@@ -2344,13 +2387,15 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
         if (sel.Kind == AnnotationKind.FreeText)
         {
             var atual = new AnnotationTextResult(sel.Content ?? string.Empty, sel.FontSizePt ?? 12, sel.Bold, sel.Italic,
-                sel.FontFamily ?? "Helvetica", sel.ColorArgb ?? 0xFF000000);
+                sel.FontFamily ?? "Helvetica", sel.ColorArgb ?? 0xFF000000, sel.Alinhamento);
             var fmt = _annotationDialog.PromptForTextFormatted("Editar caixa de texto", sel.Content, atual);
             if (fmt is null) return; // cancelado
             var editada = sel with
             {
                 Content = fmt.Text, ColorArgb = fmt.ColorArgb,
                 FontSizePt = fmt.FontSizePt, Bold = fmt.Bold, Italic = fmt.Italic, FontFamily = fmt.FontFamily,
+                // v2.23: o alinhamento também ancora o alargamento (Direita cresce para a esquerda, Centro para os 2 lados).
+                Alinhamento = fmt.Alinhamento,
             };
             // Revisão N1 (decisão do produto): só alarga se a caixa NÃO estava quebrando linha antes da edição — a linha
             // mais longa do texto ANTIGO (formatação antiga) + a folga de 1 pt do alargamento cabia na largura atual
@@ -2594,6 +2639,150 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
             LineEndPt = Translate(target.LineEndPt, dx, dy),
         });
         if (!applied) SetAnnotationSelectionRectFor(target); // lift falhou (já notificado lá) -> overlay volta pro real
+    }
+
+    // ==== v2.23: alças de LARGURA da caixa de texto ====================================================
+
+    /// Redimensionamento pela alça em curso: a alça, a caixa ORIGINAL (a selecionada no mouse-down), a caixa da prévia
+    /// (frame exibido) e a largura mínima. `null` = nenhum.
+    private sealed record FreeTextResizeState(FreeTextHandle Handle, AnnotationData Original, AnnotationData Atual, double MinimoPt);
+    private FreeTextResizeState? _freeTextResize;
+
+    /// Folga (px de tela) em volta da alça desenhada para acertar o clique.
+    internal const double FreeTextHandleSlopPx = 3;
+
+    /// Qual alça de largura da caixa de texto SELECIONADA está sob o ponto (`xPt`, `yPt` — pt da página exibida, y para
+    /// cima, o mesmo de `HitTestAnnotation`). `null` = nenhuma (ou não há caixa de texto selecionada nesta página, ou o
+    /// documento não é editável). Usa a MESMA geometria que o XAML desenha (`PageViewModel.FreeTextHandleRects` sobre
+    /// o overlay), com `FreeTextHandleSlopPx` de folga — vale com zoom, CropBox (frame exibido) e página girada.
+    public FreeTextHandle? HitTestFreeTextHandle(int pageIndex, double xPt, double yPt)
+    {
+        if (SelectedAnnotation is not { Kind: AnnotationKind.FreeText, Id: not null } sel || sel.PageIndex != pageIndex) return null;
+        if (!CanEdit || pageIndex < 0 || pageIndex >= Pages.Count) return null;
+        var page = Pages[pageIndex];
+        bool vertical = RotacaoDeConteudo.TrocaEixos(sel.ConteudoRotacaoGraus);
+        var r = PageViewModel.AnnotationOverlayRect(sel, Zoom, page.HeightPt);
+        double scale = Zoom * PageViewModel.PtToPx;
+        var p = new Point(xPt * scale, (page.HeightPt - yPt) * scale);
+        var (a, b) = FreeTextHandleHitZones(r, vertical);
+        if (a.Contains(p)) return vertical ? FreeTextHandle.Top : FreeTextHandle.Left;
+        if (b.Contains(p)) return vertical ? FreeTextHandle.Bottom : FreeTextHandle.Right;
+        return null;
+    }
+
+    /// Alcance (px de tela) da zona de clique das alças PARA FORA da borda — metade da alça desenhada + a folga.
+    internal const double FreeTextHandleOutsidePx = PageViewModel.FreeTextHandleShortPx / 2 + FreeTextHandleSlopPx;
+    /// Alcance máximo (px de tela) da zona de clique PARA DENTRO da caixa.
+    internal const double FreeTextHandleInsidePx = 4;
+
+    /// Zonas de clique (px de tela) das 2 alças sobre o overlay `r` (revisão, item 2): quase toda PARA FORA da borda —
+    /// para dentro no máximo min(`FreeTextHandleInsidePx`, ¼ do lado da caixa) —, para o corpo de uma caixa pequena
+    /// (ou com pouco zoom) continuar sempre clicável (mover, duplo clique para editar). Ao longo da borda: o
+    /// comprimento da alça desenhada + a folga.
+    internal static (Rect A, Rect B) FreeTextHandleHitZones(Rect r, bool vertical)
+    {
+        const double fora = FreeTextHandleOutsidePx;
+        double meio = PageViewModel.FreeTextHandleLongPx / 2 + FreeTextHandleSlopPx;
+        if (vertical)
+        {
+            double dentro = Math.Min(FreeTextHandleInsidePx, r.Height / 4), cx = r.X + r.Width / 2;
+            return (new Rect(cx - meio, r.Top - fora, 2 * meio, fora + dentro),
+                    new Rect(cx - meio, r.Bottom - dentro, 2 * meio, fora + dentro));
+        }
+        double din = Math.Min(FreeTextHandleInsidePx, r.Width / 4), cy = r.Y + r.Height / 2;
+        return (new Rect(r.Left - fora, cy - meio, fora + din, 2 * meio),
+                new Rect(r.Right - din, cy - meio, fora + din, 2 * meio));
+    }
+
+    /// Mouse-down da View (`PdfViewerControl.Page_MouseLeftButtonDown`): começa o redimensionar se o clique caiu numa
+    /// alça. Revisão (item 2): o 2º clique de um DUPLO clique (`clickCount >= 2`) nunca vira alça — segue para o ramo da
+    /// anotação, que abre o texto (numa caixa pequena a borda fica perto do meio).
+    public bool TryBeginFreeTextResizeAt(int pageIndex, double xPt, double yPt, int clickCount) =>
+        clickCount < 2 && HitTestFreeTextHandle(pageIndex, xPt, yPt) is { } h && BeginFreeTextResize(h);
+
+    /// Começa a arrastar uma alça de largura da caixa de texto selecionada (mouse-down na alça). `false` = não há caixa
+    /// de texto editável selecionada (ou outra edição em voo) — a View trata o clique como de costume. Largura mínima:
+    /// um "W" na formatação da caixa + o padding + 1 pt (`LarguraDaLinhaMaisLonga` de "W" + 1; o mesmo mínimo da
+    /// caixa nova no motor) — nunca maior que a largura atual (uma caixa já mais estreita não pula).
+    public bool BeginFreeTextResize(FreeTextHandle handle)
+    {
+        _freeTextResize = null;
+        if (SelectedAnnotation is not { Kind: AnnotationKind.FreeText, Id: not null } sel) return false;
+        if (!CanEdit || Session.IsEditInFlight || sel.PageIndex < 0 || sel.PageIndex >= Pages.Count) return false;
+        bool vertical = RotacaoDeConteudo.TrocaEixos(sel.ConteudoRotacaoGraus);
+        if (vertical != handle is FreeTextHandle.Top or FreeTextHandle.Bottom) return false; // alça do eixo errado
+        double minimo;
+        try { minimo = _editor.LarguraDaLinhaMaisLonga(sel with { Content = "W" }) + 1; }
+        catch (PdfEditingException) { minimo = 12; }
+        double atual = vertical ? sel.TopPt - sel.BottomPt : sel.RightPt - sel.LeftPt;
+        _freeTextResize = new FreeTextResizeState(handle, sel, sel, Math.Max(1, Math.Min(minimo, atual)));
+        return true;
+    }
+
+    /// Prévia AO VIVO: a borda da alça segue o mouse (`xPt`, `yPt` — pt da página exibida), limitada à página e à
+    /// largura mínima; o overlay de seleção (e as alças, derivadas dele) acompanha. Nada é gravado aqui.
+    public void UpdateFreeTextResize(double xPt, double yPt)
+    {
+        if (_freeTextResize is not { } r) return;
+        var o = r.Original;
+        if (o.PageIndex < 0 || o.PageIndex >= Pages.Count) return;
+        var page = Pages[o.PageIndex];
+        double min = r.MinimoPt;
+        var atual = r.Handle switch
+        {
+            FreeTextHandle.Left => o with { LeftPt = Math.Clamp(xPt, 0, Math.Max(0, o.RightPt - min)) },
+            FreeTextHandle.Right => o with { RightPt = Math.Clamp(xPt, Math.Min(page.WidthPt, o.LeftPt + min), page.WidthPt) },
+            FreeTextHandle.Bottom => o with { BottomPt = Math.Clamp(yPt, 0, Math.Max(0, o.TopPt - min)) },
+            _ => o with { TopPt = Math.Clamp(yPt, Math.Min(page.HeightPt, o.BottomPt + min), page.HeightPt) },
+        };
+        _freeTextResize = r with { Atual = atual };
+        SetAnnotationSelectionRectFor(atual);
+    }
+
+    /// Mouse-up da alça: grava a largura nova num ÚNICO passo de desfazer (lift: Remove+Add, como o mover) — sem botão
+    /// Aplicar. A caixa resultante NÃO alarga sozinha (`AjustarLarguraAoTexto = false`: a largura é a escolhida) e a
+    /// altura é recalculada para caber exatamente o texto quebrado na largura nova (`AjustarAlturaAoTexto`: cresce ou
+    /// encolhe; o topo do texto fica). Sem mudança de largura = nada gravado (`false`). Falha = o overlay volta à
+    /// caixa real (já notificada pelo lift). Sucesso (revisão, item 9): a caixa redimensionada volta a ficar SELECIONADA
+    /// (com as alças) para o ajuste fino — relida do PDF novo pelo Id (o lift preserva o Id), já com a altura do motor.
+    /// O mover continua desselecionando, como antes.
+    public async Task<bool> EndFreeTextResizeAsync()
+    {
+        if (_freeTextResize is not { } r) return false;
+        _freeTextResize = null;
+        var o = r.Original;
+        var a = r.Atual;
+        bool mudou = Math.Abs(a.LeftPt - o.LeftPt) > 0.01 || Math.Abs(a.RightPt - o.RightPt) > 0.01
+                     || Math.Abs(a.BottomPt - o.BottomPt) > 0.01 || Math.Abs(a.TopPt - o.TopPt) > 0.01;
+        if (!mudou || !CanEdit) { SetAnnotationSelectionRectFor(o); return false; }
+        bool ok = await LiftSelectedAnnotationAsync(a with { AjustarLarguraAoTexto = false, AjustarAlturaAoTexto = true });
+        if (!ok)
+        {
+            // revisão (item 10): só restaura se a seleção ainda é a mesma caixa (pode ter mudado durante o await).
+            if (ReferenceEquals(SelectedAnnotation, o)) SetAnnotationSelectionRectFor(o);
+            return false;
+        }
+        await ReselecionarAsync(o.Id!, o.PageIndex);
+        return true;
+    }
+
+    /// Seleciona de novo a anotação `id` da página `pageIndex`, relida do snapshot ATUAL — só se nada foi selecionado
+    /// nesse meio-tempo (o Apply já zerou a seleção). Falha de leitura = fica sem seleção (como o mover).
+    private async Task ReselecionarAsync(string id, int pageIndex)
+    {
+        byte[] snap = Session.Snapshot;
+        AnnotationData? nova;
+        try { nova = await Task.Run(() => _editor.ReadAnnotations(snap).FirstOrDefault(x => x.Id == id && x.PageIndex == pageIndex)); }
+        catch (PdfEditingException) { return; }
+        if (nova is not null && SelectedAnnotation is null && ReferenceEquals(snap, Session.Snapshot)) SelectedAnnotation = nova;
+    }
+
+    /// Gesto da alça interrompido (captura perdida — Alt+Tab etc.): nada é gravado, o overlay volta à caixa real.
+    public void CancelFreeTextResize()
+    {
+        if (_freeTextResize is not { } r) return;
+        _freeTextResize = null;
+        SetAnnotationSelectionRectFor(r.Original);
     }
 
     private static PdfPoint? Translate(PdfPoint? p, double dx, double dy) =>

@@ -32,9 +32,10 @@ public class CaixaTextoLarguraVmTests
         await d.RefreshAnnotationsByPageAsync();
         var criada = Assert.Single(d.AnnotationsByPage[0]);
         double largura = criada.RightPt - criada.LeftPt;
-        Assert.True(largura > 200.5, $"rot {rot}: a caixa padrão (200 pt) devia alargar; veio {largura:F1}");
+        Assert.True(largura > 200.5, $"rot {rot}: a caixa devia caber a linha inteira (~270 pt); veio {largura:F1}");
         Assert.True(criada.RightPt <= larguraPagina - 18 + 0.5, $"rot {rot}: passou da margem");
-        Assert.Equal(60, criada.TopPt - criada.BottomPt, 0.5); // uma linha: altura padrão intacta
+        // v2.23: a caixa nova abraça o texto — uma linha = a altura de uma linha (antes: a altura padrão de 60 pt)
+        Assert.InRange(criada.TopPt - criada.BottomPt, 12, 20);
 
         // mover: mesma largura (nem re-alarga, nem estreita)
         d.SelectedAnnotation = criada;

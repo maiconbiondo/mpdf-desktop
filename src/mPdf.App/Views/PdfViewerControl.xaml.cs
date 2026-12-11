@@ -71,6 +71,9 @@ public partial class PdfViewerControl : UserControl
     private PageViewModel? _stampBoxDrawPage;
     private PageViewModel? _stampBoxMovePage;
     private PageViewModel? _stampBoxResizePage;
+    // v2.23: arrasto de uma ALÇA DE LARGURA da caixa de texto selecionada (página do gesto; null = nenhum). O estado
+    // da prévia vive no DocumentViewModel (BeginFreeTextResize/UpdateFreeTextResize/EndFreeTextResizeAsync).
+    private PageViewModel? _freeTextResizePage;
     private StampBoxHandle _stampBoxResizeHandle;
     // Ponto de PÁGINA (pt) do último MouseMove processado pro gesto de mover/redimensionar em curso —
     // MoveBoxBy/ResizeBoxByHandle esperam um DELTA desde a ÚLTIMA chamada (não desde o mouse-down, ver
@@ -646,6 +649,17 @@ public partial class PdfViewerControl : UserControl
             return;
         }
 
+        // v2.23: alça de LARGURA da caixa de texto selecionada — antes do hit-test genérico (a zona da alça fica quase
+        // toda para FORA da borda). O meio da caixa continua movendo; o 2º clique de um duplo clique nunca é alça
+        // (TryBeginFreeTextResizeAt) e segue para o ramo abaixo, que edita o texto.
+        if (doc.TryBeginFreeTextResizeAt(page.Index, pagePt.X, pagePt.Y, e.ClickCount))
+        {
+            e.Handled = true;
+            fe.CaptureMouse();
+            _freeTextResizePage = page;
+            return;
+        }
+
         if (doc.HitTestAnnotation(page.Index, pagePt.X, pagePt.Y) is { } hit)
         {
             doc.ClearSelection();
@@ -745,6 +759,17 @@ public partial class PdfViewerControl : UserControl
             return;
         }
 
+        // v2.23: alça de largura da caixa de texto — prévia ao vivo (a borda segue o mouse).
+        if (_freeTextResizePage is { } ftPage)
+        {
+            if (e.LeftButton != MouseButtonState.Pressed) return;
+            if (DataContext is not DocumentViewModel doc) return;
+            if (sender is not FrameworkElement fe) return;
+            var pagePt = TextSelection.ScreenToPagePoint(e.GetPosition(fe), doc.Zoom, ftPage.HeightPt);
+            doc.UpdateFreeTextResize(pagePt.X, pagePt.Y);
+            return;
+        }
+
         // Gesto de DESENHO em curso (Task 8): atualiza a prévia ao vivo no overlay da própria página
         // (nunca toca Session/ApplyEdit — isso só acontece no commit, no mouse-up).
         if (_drawingPage is { } drawPage)
@@ -789,6 +814,20 @@ public partial class PdfViewerControl : UserControl
             var baseRect = PageViewModel.AnnotationOverlayRect(dragged, doc.Zoom, dragPage.HeightPt);
             dragPage.AnnotationSelectionRect = new Rect(baseRect.X + dx, baseRect.Y + dy, baseRect.Width, baseRect.Height);
             return;
+        }
+
+        // v2.23: sem gesto em curso — cursor de redimensionar sobre uma alça de largura da caixa de texto selecionada.
+        if (_selectingPage is null && e.LeftButton != MouseButtonState.Pressed
+            && sender is FrameworkElement { DataContext: PageViewModel hoverPage } hoverFe && DataContext is DocumentViewModel hoverDoc)
+        {
+            var hoverPt = TextSelection.ScreenToPagePoint(e.GetPosition(hoverFe), hoverDoc.Zoom, hoverPage.HeightPt);
+            Cursor? cursor = hoverDoc.HitTestFreeTextHandle(hoverPage.Index, hoverPt.X, hoverPt.Y) switch
+            {
+                FreeTextHandle.Left or FreeTextHandle.Right => Cursors.SizeWE,
+                FreeTextHandle.Top or FreeTextHandle.Bottom => Cursors.SizeNS,
+                _ => null,
+            };
+            if (!ReferenceEquals(hoverFe.Cursor, cursor)) hoverFe.Cursor = cursor;
         }
 
         if (_selectingPage is null || _selectingElement is null) return;
@@ -839,6 +878,16 @@ public partial class PdfViewerControl : UserControl
             (sender as FrameworkElement)?.ReleaseMouseCapture();
             _stampBoxResizePage = null;
             if (DataContext is DocumentViewModel doc) doc.EndAdjustGesture();
+            return;
+        }
+
+        // v2.23: solta a alça de largura — grava num passo de desfazer (ou nada, se não mexeu). Zera o campo ANTES de
+        // liberar a captura: ReleaseMouseCapture dispara Page_LostMouseCapture, que cancelaria o gesto.
+        if (_freeTextResizePage is not null)
+        {
+            _freeTextResizePage = null;
+            (sender as FrameworkElement)?.ReleaseMouseCapture();
+            if (DataContext is DocumentViewModel doc) _ = doc.EndFreeTextResizeAsync();
             return;
         }
 
@@ -1051,6 +1100,12 @@ public partial class PdfViewerControl : UserControl
         // MouseLeftButtonUp normal (ver Page_MouseLeftButtonUp) -- sem canonicalizar aqui também, um
         // cruzamento interrompido por Alt+Tab deixaria os 4 escalares brutos invertidos até o PRÓXIMO
         // gesto, o mesmo bug que o fix em Page_MouseLeftButtonUp resolve pro caminho normal.
+        // v2.23: alça de largura interrompida — nada gravado, o overlay volta à caixa real.
+        if (_freeTextResizePage is not null)
+        {
+            _freeTextResizePage = null;
+            (DataContext as DocumentViewModel)?.CancelFreeTextResize();
+        }
         bool wasMovingOrResizing = _stampBoxMovePage is not null || _stampBoxResizePage is not null;
         _stampBoxDrawPage = null;
         _stampBoxMovePage = null;

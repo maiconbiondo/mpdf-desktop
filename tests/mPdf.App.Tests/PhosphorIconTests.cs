@@ -44,9 +44,10 @@ public class PhosphorIconTests
     // Digitalizar (Tarefa 4): +6 (camera, warning, crop, arrow-left, arrow-right, arrows-clockwise).
     // Digitalizar (revisão M9): +1 (camera-rotate) para o Refazer captura.
     // Ir para a página: +2 (caret-line-left/right) para primeira/última página.
-    public void MapaTem67Icones()
+    // Caixa de texto (v2.23): +3 (text-align-left/center/right) para o alinhamento no diálogo.
+    public void MapaTem70Icones()
     {
-        Assert.Equal(67, Ph.Glifos.Count);
+        Assert.Equal(70, Ph.Glifos.Count);
     }
 
     [Fact]

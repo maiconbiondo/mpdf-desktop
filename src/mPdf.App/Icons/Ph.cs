@@ -96,6 +96,11 @@ public static class Ph
         // points do Phosphor 2.1 (style-regular.css: \e132 / \e130), validados no cmap das fontes pelo teste.
         ["caret-line-left"] = "\uE132",
         ["caret-line-right"] = "\uE130",
+        // Caixa de texto (v2.23): alinhar a esquerda/centralizar/alinhar a direita no dialogo. Code points do
+        // Phosphor 2.1 (style-regular.css: \e484 / \e480 / \e486), validados no cmap das fontes pelo teste.
+        ["text-align-left"] = "\uE484",
+        ["text-align-center"] = "\uE480",
+        ["text-align-right"] = "\uE486",
     };
 
     /// Glifo do icone nome. Lanca KeyNotFoundException (com o nome) se o icone nao esta no mapa - falha

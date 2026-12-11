@@ -82,6 +82,45 @@ public sealed partial class PageViewModel : ObservableObject
     [ObservableProperty] private bool hasAnnotationSelection;
     [ObservableProperty] private Rect annotationSelectionRect;
 
+    // ---- v2.23: alças de LARGURA da caixa de texto selecionada ----------------------------------------
+    // Duas alças nas bordas que limitam a largura do TEXTO: esquerda/direita na tela, ou topo/base quando o conteúdo
+    // está deitado (`FreeTextHandlesVertical`, conteúdo girado 90/270). DERIVADAS do `AnnotationSelectionRect` (px de
+    // tela) — acompanham sozinhas o zoom, a prévia do mover e a prévia do redimensionar. Só desenho
+    // (IsHitTestVisible=False no XAML): o clique é decidido por `DocumentViewModel.HitTestFreeTextHandle`.
+    // `HasFreeTextHandles` é escrito pelo DocumentViewModel (caixa de texto selecionada num documento editável).
+    [ObservableProperty] private bool hasFreeTextHandles;
+    [ObservableProperty] private bool freeTextHandlesVertical;
+    [ObservableProperty] private Rect freeTextHandleARect;
+    [ObservableProperty] private Rect freeTextHandleBRect;
+
+    partial void OnAnnotationSelectionRectChanged(Rect value) => RecalcularAlcas();
+    partial void OnFreeTextHandlesVerticalChanged(bool value) => RecalcularAlcas();
+
+    private void RecalcularAlcas()
+    {
+        var (a, b) = FreeTextHandleRects(AnnotationSelectionRect, FreeTextHandlesVertical);
+        FreeTextHandleARect = a;
+        FreeTextHandleBRect = b;
+    }
+
+    /// Lado maior/menor (px de tela) da alça de largura desenhada — uma barrinha sobre a borda.
+    internal const double FreeTextHandleLongPx = 16, FreeTextHandleShortPx = 8;
+
+    /// Retângulos (px de tela) das 2 alças sobre o overlay `overlay`: A = esquerda (ou topo), B = direita (ou base),
+    /// centradas na borda. `vertical` = conteúdo deitado (alças no topo e na base).
+    internal static (Rect A, Rect B) FreeTextHandleRects(Rect overlay, bool vertical)
+    {
+        if (overlay.IsEmpty) return (Rect.Empty, Rect.Empty);
+        const double l = FreeTextHandleLongPx, c = FreeTextHandleShortPx;
+        if (vertical)
+        {
+            double cx = overlay.X + overlay.Width / 2;
+            return (new Rect(cx - l / 2, overlay.Top - c / 2, l, c), new Rect(cx - l / 2, overlay.Bottom - c / 2, l, c));
+        }
+        double cy = overlay.Y + overlay.Height / 2;
+        return (new Rect(overlay.Left - c / 2, cy - l / 2, c, l), new Rect(overlay.Right - c / 2, cy - l / 2, c, l));
+    }
+
     // ---- Task 2 (Plano 3c): destaque do CAMPO DE FORMULÁRIO selecionado (painel Campos) -------------
     // Exemplar EXATO de HasAnnotationSelection/AnnotationSelectionRect acima — mesma mecânica (1 Rect +
     // 1 bool, reconvertido em ApplyZoom), só que a fonte é DocumentViewModel.SelectedFormField
@@ -212,7 +251,8 @@ public sealed partial class PageViewModel : ObservableObject
         // (ao contrário dos 3 acima) — a fonte É o AnnotationData em DocumentViewModel.SelectedAnnotation,
         // já em pontos por natureza (LeftPt/BottomPt/RightPt/TopPt). Só reconverte se ESTA página for a
         // dona da seleção corrente (mesmo guard de "há algo pra reconverter" dos 3 acima).
-        if (HasAnnotationSelection && _owner.SelectedAnnotation is { } sel && sel.PageIndex == Index)
+        // v2.23 (revisão, item 8): a fonte é a PRÉVIA do redimensionar pela alça quando há uma (SelectionOverlaySource).
+        if (HasAnnotationSelection && _owner.SelectionOverlaySource is { } sel && sel.PageIndex == Index)
             AnnotationSelectionRect = AnnotationOverlayRect(sel, zoom, HeightPt); // Revisão F2 (A4): tamanho mínimo
 
         // Task 2 (Plano 3c): mesma reconversão, fonte = DocumentViewModel.SelectedFormField.WidgetRect.

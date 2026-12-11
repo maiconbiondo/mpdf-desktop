@@ -208,6 +208,18 @@
                                        Height="{Binding AnnotationSelectionRect.Height}"
                                        Stroke="#FF2196F3" StrokeThickness="2" Fill="#332196F3"
                                        Visibility="{Binding HasAnnotationSelection, Converter={StaticResource BoolToVis}}"/>
+                            <!-- v2.23: alças de LARGURA da caixa de texto selecionada (esquerda/direita; topo/base com o
+                                 conteúdo deitado) — geometria derivada do overlay acima (PageViewModel.FreeTextHandleRects).
+                                 Só desenho: o clique é decidido por DocumentViewModel.HitTestFreeTextHandle no
+                                 Page_MouseLeftButtonDown (com folga), o cursor no Page_MouseMove. -->
+                            <Rectangle Canvas.Left="{Binding FreeTextHandleARect.X}" Canvas.Top="{Binding FreeTextHandleARect.Y}"
+                                       Width="{Binding FreeTextHandleARect.Width}" Height="{Binding FreeTextHandleARect.Height}"
+                                       Fill="White" Stroke="#FF2196F3" StrokeThickness="1.5" RadiusX="2" RadiusY="2"
+                                       Visibility="{Binding HasFreeTextHandles, Converter={StaticResource BoolToVis}}"/>
+                            <Rectangle Canvas.Left="{Binding FreeTextHandleBRect.X}" Canvas.Top="{Binding FreeTextHandleBRect.Y}"
+                                       Width="{Binding FreeTextHandleBRect.Width}" Height="{Binding FreeTextHandleBRect.Height}"
+                                       Fill="White" Stroke="#FF2196F3" StrokeThickness="1.5" RadiusX="2" RadiusY="2"
+                                       Visibility="{Binding HasFreeTextHandles, Converter={StaticResource BoolToVis}}"/>
                         </Canvas>
                         <!-- destaque do CAMPO DE FORMULÁRIO selecionado (Task 2, Plano 3c) — exemplar
                              EXATO do overlay de seleção de anotação acima, cor distinta (verde) pra não

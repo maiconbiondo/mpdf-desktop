@@ -58,6 +58,12 @@ public partial class AnnotationTextDialog : Window
         _selectedColor = f.ColorArgb;
         BoldToggle.IsChecked = f.Bold;
         ItalicToggle.IsChecked = f.Italic;
+        (f.Alinhamento switch
+        {
+            mPdf.Editing.AlinhamentoTexto.Centro => AlignCenterToggle,
+            mPdf.Editing.AlinhamentoTexto.Direita => AlignRightToggle,
+            _ => AlignLeftToggle,
+        }).IsChecked = true;
         SizeCombo.Text = FormatFontSize(f.FontSizePt); // Revisão F2 (A5): vírgula do pt-BR ("10,5")
         foreach (var item in FamilyCombo.Items.OfType<ComboBoxItem>())
             if (string.Equals(item.Tag as string, f.FontFamily, StringComparison.OrdinalIgnoreCase)) FamilyCombo.SelectedItem = item;
@@ -100,7 +106,7 @@ public partial class AnnotationTextDialog : Window
         if (_showFormatting)
             ResultFormat = new AnnotationTextResult(
                 ContentTextBox.Text, ReadFontSize(), BoldToggle.IsChecked == true,
-                ItalicToggle.IsChecked == true, ReadFamily(), _selectedColor);
+                ItalicToggle.IsChecked == true, ReadFamily(), _selectedColor, ReadAlinhamento());
         DialogResult = true;
     }
 
@@ -126,6 +132,25 @@ public partial class AnnotationTextDialog : Window
     /// Tamanho exibido no diálogo, com a vírgula do pt-BR ("10,5"; inteiro sem casas: "12"; até 3 casas, o que
     /// `ParseFontSize` aceita de volta).
     internal static string FormatFontSize(double pt) => pt.ToString("0.###", PtBr);
+
+    /// v2.23: alinhamento escolhido nos 3 botões (o grupo começa em Esquerda).
+    private mPdf.Editing.AlinhamentoTexto ReadAlinhamento() =>
+        AlignCenterToggle.IsChecked == true ? mPdf.Editing.AlinhamentoTexto.Centro
+        : AlignRightToggle.IsChecked == true ? mPdf.Editing.AlinhamentoTexto.Direita
+        : mPdf.Editing.AlinhamentoTexto.Esquerda;
+
+    /// A prévia (o TextBox do texto) acompanha o alinhamento escolhido. Disparado também pelo `IsChecked="True"` do
+    /// XAML durante o `InitializeComponent` — os outros botões/o TextBox podem ainda não existir.
+    private void Alinhamento_Checked(object sender, RoutedEventArgs e)
+    {
+        if (ContentTextBox is null || AlignCenterToggle is null || AlignRightToggle is null) return;
+        ContentTextBox.TextAlignment = ReadAlinhamento() switch
+        {
+            mPdf.Editing.AlinhamentoTexto.Centro => TextAlignment.Center,
+            mPdf.Editing.AlinhamentoTexto.Direita => TextAlignment.Right,
+            _ => TextAlignment.Left,
+        };
+    }
 
     private string ReadFamily() =>
         (FamilyCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "Helvetica";

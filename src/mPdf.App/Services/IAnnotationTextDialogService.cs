@@ -2,8 +2,10 @@ namespace mPdf.App.Services;
 
 /// Resultado do diálogo da CAIXA DE TEXTO (FreeText) com formatação — texto + fonte/tamanho/estilo/cor.
 /// `FontFamily` é "Helvetica"/"Times"/"Courier" (o motor `PdfEditor` normaliza; ver `NormalizeFamily`).
+/// `Alinhamento` (v2.23): Esquerda/Centro/Direita do texto na caixa (vai para o `/Q` e o /AP); padrão Esquerda.
 public sealed record AnnotationTextResult(
-    string Text, double FontSizePt, bool Bold, bool Italic, string FontFamily, uint ColorArgb);
+    string Text, double FontSizePt, bool Bold, bool Italic, string FontFamily, uint ColorArgb,
+    mPdf.Editing.AlinhamentoTexto Alinhamento = mPdf.Editing.AlinhamentoTexto.Esquerda);
 
 /// Coleta o texto de uma nota adesiva/caixa de texto — criação OU edição (Task 7, Plano 3a). Mesmo
 /// padrão de injeção de `IConfirmCloseService`: produção abre uma janelinha real (`Views.
