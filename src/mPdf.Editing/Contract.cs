@@ -188,10 +188,14 @@ public sealed record AnnotationData
     public int? ConteudoRotacaoGraus { get; init; }
 
     /// FLAGS da anotação (`/F` cru do PDF — bits do spec: 1 Invisible, 2 Hidden, 4 Print, 8 NoZoom, 16 NoRotate,
-    /// 32 NoView, 64 ReadOnly, 128 Locked...). `null` = sem `/F` (o que o mPDF grava nas anotações que cria). Ao LER,
-    /// o valor gravado; ao CRIAR, gravado quando não-nulo — o lift do App (Remove+Add) preserva as flags de outros
-    /// programas (revisão F1/E5: a nota do Acrobat tem /F 28 = Print|NoZoom|NoRotate; perder o NoRotate fazia o
-    /// ícone pular em página girada).
+    /// 32 NoView, 64 ReadOnly, 128 Locked...). Ao LER, o valor gravado (`null` = sem `/F`). Ao CRIAR: não-nulo é
+    /// gravado EXATAMENTE (inclusive 0) — o lift do App (Remove+Add) preserva as flags de outros programas (revisão
+    /// F1/E5: a nota do Acrobat tem /F 28 = Print|NoZoom|NoRotate; perder o NoRotate fazia o ícone pular em página
+    /// girada; um /F sem Print é uma anotação que o autor quis não-imprimível). `null` com `Id` nulo (anotação nova) ou
+    /// com `Id` na forma do mPDF (GUID "N"/"D" em minúsculas — inclusive a relida de um mPDF até a v2.23, que não gravava
+    /// `/F`) = `/F 4` (Print): sem ele Acrobat e cia. mostram a anotação na tela e a pulam na impressão (PDF 32000
+    /// §12.5.3). `null` com outro `Id` (anotação de outro programa sem `/F`) = continua sem `/F`. A MESMA regra de Id de
+    /// `IPdfEditor.RepararImpressaoDasAnotacoes`.
     /// NoRotate em página GIRADA (FreeText/ImageStamp/StickyNote): o PDFium desenha o /AP em pé girando-o em torno
     /// do canto sup.-esq. do /Rect (espaço do usuário), então o bbox do contrato é ONDE ELE APARECE (não o /Rect
     /// girado) — `AddAnnotation` faz a conta inversa para gravar o /Rect. Nos demais kinds a flag só é preservada.
@@ -389,6 +393,21 @@ public interface IPdfEditor
     /// chamar AO ABRIR e trocar os bytes da sessão SEM marcar o documento como modificado (a mudança só vai para o
     /// disco se o usuário salvar). PDF com senha: `PdfPasswordRequiredException`, como as demais operações.
     byte[]? RegenerarAparenciasAusentes(byte[] pdf);
+    /// Anotações que IMPRIMEM: até a v2.23 o mPDF não gravava `/F` nas anotações que criava, então a flag Print (bit
+    /// 3, valor 4) ficava desligada e o Acrobat e a maioria dos leitores as mostravam na tela mas as PULAVAM na
+    /// impressão (PDF 32000 §12.5.3) — a caixa branca de cobrir sumia do papel. Liga `/F 4` nas anotações que (a) NÃO
+    /// têm `/F`, (b) têm `/NM` no formato que o mPDF grava — GUID em minúsculas "N" (32 hexadecimais, o Id gerado
+    /// pelo editor) ou "D" (com hífens, o Id dos carimbos/imagens e do colar/replicar do App) — e (c) são de um subtipo
+    /// que o mPDF cria (Highlight/Underline/StrikeOut/Text/FreeText/Ink/Square/Line/Stamp). Nunca toca `/F`
+    /// existente (inclusive 0: outro programa a fez não-imprimível de propósito), `/NM` de outro formato nem anotação
+    /// sem `/NM`. Devolve `null` quando não há nada a fazer (idempotente), quando o documento tem ASSINATURA ou `/Perms`
+    /// no catálogo (UR/UR3/DocMDP — a reescrita os invalidaria; o mPDF nunca grava revisão incremental de anotações), ou
+    /// quando a conferência do resultado falha (reaberto pelo iText, o número de páginas tem de bater) — `null` = use os
+    /// bytes originais. O App chama AO ABRIR (troca os bytes da sessão sem marcar modificado, como
+    /// `RegenerarAparenciasAusentes`) e nos arquivos novos que grava a partir do disco (juntar, dividir, extrair,
+    /// cópia editável, assinar em lote). Fora o `/F`, `ReadAnnotations` devolve o mesmo antes e depois. PDF com senha:
+    /// `PdfPasswordRequiredException`. Limites conhecidos da regra de Id: ver `PdfEditor.PareceIdDoMpdf`.
+    byte[]? RepararImpressaoDasAnotacoes(byte[] pdf);
     /// Revisão F2 (A3): leva a geometria de `a` — no frame EXIBIDO da página `a.PageIndex` de `pdfOrigem` — para o
     /// frame EXIBIDO da MESMA página em `pdfDestino` (outra versão do mesmo documento: a página pode ter sido girada
     /// ou recortada entre as duas). Passa pelo espaço do usuário (exibido antigo → usuário → exibido novo), o mesmo

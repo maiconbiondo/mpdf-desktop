@@ -435,7 +435,20 @@ public sealed partial class MainViewModel : ObservableObject
                 byte[]? regenerado = null;
                 try { regenerado = await Task.Run(() => _editor.RegenerarAparenciasAusentes(session.Snapshot)); }
                 catch (PdfEditingException) { /* PdfPasswordRequiredException inclusive: abre sem regenerar */ }
-                if (regenerado is not null)
+                // Anotações que imprimem (mesma normalização de abertura): as gravadas sem /F por um mPDF até a v2.23
+                // ganham a flag Print — senão Acrobat e cia. as pulam na impressão. Sobre o resultado da regeneração;
+                // assinado/com /Perms o motor devolve null. Qualquer falha do reparo = abre sem ele (ver
+                // `ImpressaoDasAnotacoes`). Salvar grava o snapshot tal qual, então o reparo vai para o disco no próximo
+                // Salvar/Salvar como.
+                var regeneradoOuOriginal = regenerado ?? session.Snapshot;
+                byte[]? reparado = await Task.Run(() => ImpressaoDasAnotacoes.Reparar(_editor, regeneradoOuOriginal));
+                bool trocou = false;
+                if (reparado is not null)
+                {
+                    try { session.ReplaceSnapshotSilently(reparado); trocou = true; }
+                    catch (ArgumentException) { /* bytes que o PDFium recusa: tenta só a regeneração, abaixo */ }
+                }
+                if (!trocou && regenerado is not null)
                 {
                     try { session.ReplaceSnapshotSilently(regenerado); }
                     catch (ArgumentException) { /* bytes que o PDFium recusa: abre o original */ }
@@ -805,6 +818,9 @@ public sealed partial class MainViewModel : ObservableObject
             newPath = await Task.Run(() =>
             {
                 var stripped = PdfEditorFactory.Create().StripSignatures(snapshot);
+                // Anotações que imprimem: a cópia (sem assinatura) já sai com a flag Print nas anotações de mPDF antigo
+                // (o assinado nunca é reparado) — ver `ImpressaoDasAnotacoes`.
+                stripped = ImpressaoDasAnotacoes.Reparar(_editor, stripped) ?? stripped;
                 var path = BuildEditableCopyPath(originalPath);
                 DocumentSession.WriteNewFile(path, stripped);
                 return path;
@@ -1182,7 +1198,16 @@ public sealed partial class MainViewModel : ObservableObject
         // aqui) — mas essa é uma coincidência de acoplamento IMPLÍCITO entre o guard e o motor, não um
         // invariante reforçado pelo tipo; defesa em profundidade, mesmo espírito da precondição
         // redundante já documentada em `PdfEditor.GuardAgainstSignedDocument`.
-        try { merged = await Task.Run(() => _editor.MergeDocuments(inputs)); }
+        // Anotações que imprimem: o arquivo novo sai com a flag Print nas anotações de mPDF antigo das fontes (falha do
+        // reparo = grava sem ele — ver `ImpressaoDasAnotacoes`).
+        try
+        {
+            merged = await Task.Run(() =>
+            {
+                var m = _editor.MergeDocuments(inputs);
+                return ImpressaoDasAnotacoes.Reparar(_editor, m) ?? m;
+            });
+        }
         catch (PdfEditingException ex) { _notifyError(ex.Message); return; }
         catch (ArgumentException ex) { _notifyError(ex.Message); return; }
 
@@ -1249,7 +1274,12 @@ public sealed partial class MainViewModel : ObservableObject
         // INALCANÇÁVEL hoje — mas é um acoplamento IMPLÍCITO (2 leituras separadas do mesmo estado),
         // não uma garantia de tipo; defesa em profundidade, mesmo par de catches de
         // `OrganizerViewModel.TryRunEditAsync`.
-        try { parts = await Task.Run(() => _editor.SplitByRanges(snapshot, ranges)); }
+        // Anotações que imprimem: cada parte sai com a flag Print nas anotações de mPDF antigo (ver `ImpressaoDasAnotacoes`).
+        try
+        {
+            parts = await Task.Run(() => _editor.SplitByRanges(snapshot, ranges)
+                .Select(p => ImpressaoDasAnotacoes.Reparar(_editor, p) ?? p).ToList());
+        }
         catch (PdfEditingException ex) { _notifyError(ex.Message); return; }
         catch (ArgumentException ex) { _notifyError(ex.Message); return; }
 

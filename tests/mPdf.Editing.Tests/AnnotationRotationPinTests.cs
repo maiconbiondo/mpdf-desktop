@@ -86,7 +86,9 @@ public class AnnotationRotationPinTests
 
     private static readonly Dictionary<string, string> Golden = new()
     {
-        // capturado no código ANTIGO (e719889), 2 execuções idênticas
+        // capturado no código ANTIGO (e719889), 2 execuções idênticas. F=-: os Ids daqui ("hl", "rc"...) não têm a forma
+        // de Id do mPDF, então sem `Flags` nenhum /F é gravado (a regra de `AnnotationData.Flags`; anotação com Id do mPDF
+        // sai com /F 4 — ImpressaoDasAnotacoesTests).
         ["hl@0,0"] = "Rect=[100 700 200.5 712.25];QP=[100 712.25 200.5 712.25 100 700 200.5 700 100 698 160 698 100 686 160 686];L=-;Ink=-;Border=-;C=[1 1 0];IC=-;F=-;AP=-",
         ["ul@0,0"] = "Rect=[100 650 200 662];QP=[100 662 200 662 100 650 200 650];L=-;Ink=-;Border=-;C=[0 1 0];IC=-;F=-;AP=-",
         ["so@0,0"] = "Rect=[100 600 200 612];QP=[100 612 200 612 100 600 200 600];L=-;Ink=-;Border=-;C=[1 0 0];IC=-;F=-;AP=-",

@@ -248,6 +248,9 @@ public sealed partial class BatchSignViewModel : ObservableObject
             // proprietário, PDF que o iText não reescreve) = assina os bytes originais, como antes.
             try { pdf = _editor.RegenerarAparenciasAusentes(pdf) ?? pdf; }
             catch (PdfEditingException) { }
+            // Anotações que imprimem: pelo mesmo motivo, as anotações gravadas sem /F por um mPDF antigo ganham a flag
+            // Print antes de assinar (ver `ImpressaoDasAnotacoes`; já assinado ou não reescrevível = assina como está).
+            pdf = ImpressaoDasAnotacoes.Reparar(_editor, pdf) ?? pdf;
 
             VisibleStampSpec? stamp = null;
             if (placeStamp)

@@ -274,7 +274,13 @@ public sealed partial class OrganizerViewModel : ObservableObject, IDisposable
             try { sourceWasSigned = await Task.Run(() => _editor.HasSignatures(pdfAntes)); }
             catch (PdfEditingException ex) { _notifyError(ex.Message); return; }
 
-            byte[]? extracted = await TryRunEditAsync(() => _editor.ExtractPages(pdfAntes, indexes));
+            // Anotações que imprimem: o arquivo novo sai com a flag Print nas anotações de mPDF antigo (ver
+            // `ImpressaoDasAnotacoes`; falha do reparo = grava sem ele).
+            byte[]? extracted = await TryRunEditAsync(() =>
+            {
+                var e = _editor.ExtractPages(pdfAntes, indexes);
+                return ImpressaoDasAnotacoes.Reparar(_editor, e) ?? e;
+            });
             if (extracted is null) return;
 
             try { await Task.Run(() => DocumentSession.WriteNewFile(path, extracted)); }
@@ -385,7 +391,13 @@ public sealed partial class OrganizerViewModel : ObservableObject, IDisposable
 
         int atIndex = SelectedIndexes.Count > 0 ? SelectedIndexes.Max() + 1 : Pages.Count;
         byte[] pdfAntes = _session.Snapshot;
-        byte[]? pdfDepois = await TryRunEditAsync(() => _editor.InsertPages(pdfAntes, source, atIndex));
+        // Anotações que imprimem: as páginas vêm de um arquivo do disco que nunca passou pela abertura — as anotações de
+        // mPDF antigo delas ganham a flag Print junto com a edição (ver `ImpressaoDasAnotacoes`).
+        byte[]? pdfDepois = await TryRunEditAsync(() =>
+        {
+            var inserido = _editor.InsertPages(pdfAntes, source, atIndex);
+            return ImpressaoDasAnotacoes.Reparar(_editor, inserido) ?? inserido;
+        });
         if (pdfDepois is null) return;
         if (!TryApplyEdit(pdfDepois)) return; // falha já notificada dentro — nenhum aviso extra sobre um insert que NÃO aconteceu
 

@@ -60,6 +60,8 @@ internal sealed class FakePdfEditor : IPdfEditor
 
     // Revisão F1 (E9): a ligação no App (chamar ao abrir) vem na próxima rodada — o fake não tem nada a regenerar.
     public byte[]? RegenerarAparenciasAusentes(byte[] pdf) => null;
+    // Anotações que imprimem: o fake não tem anotações de mPDF antigo a reparar.
+    public byte[]? RepararImpressaoDasAnotacoes(byte[] pdf) => null;
 
     // Revisão F2 (A3): o fake não tem frames — a anotação volta intacta (o mapeamento real é testado com o motor).
     public AnnotationData MapearParaOutraVersao(byte[] pdfOrigem, byte[] pdfDestino, AnnotationData a) => a;

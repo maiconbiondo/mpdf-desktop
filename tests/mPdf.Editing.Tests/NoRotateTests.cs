@@ -140,7 +140,7 @@ public class NoRotateTests
         Assert.True(vermelho.Count > 0 && vermelho.Cy > st2.BottomPt + (st2.TopPt - st2.BottomPt) / 2, $"rot {rot}: carimbo não está em pé");
     }
 
-    [Fact] // flags quaisquer (sem NoRotate) também fazem round-trip; anotação do mPDF continua sem /F
+    [Fact] // flags quaisquer (sem NoRotate) também fazem round-trip; Id que não é do mPDF ("rc") sem Flags continua sem /F
     public void Flags_RoundTrip_ESemFlagsContinuaNull()
     {
         var pdf = Ed.AddAnnotation(Page(0, false), new AnnotationData

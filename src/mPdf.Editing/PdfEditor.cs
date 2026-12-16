@@ -316,8 +316,14 @@ internal sealed class PdfEditor : IPdfEditor
                 // NM: honra o Id informado pelo chamador (pós-M11/I5 — estabilidade de Id entre
                 // chamadas, a Task 7/undo-redo depende disso); gera um GUID só se Id vier nulo.
                 markup.SetName(new PdfString(annotation.Id ?? Guid.NewGuid().ToString("N")));
-                // Revisão F1 (E5): /F de outro programa (lido em `Flags`) sobrevive ao lift; null = sem /F (como antes).
+                // Revisão F1 (E5): /F de outro programa (lido em `Flags`) sobrevive ao lift EXATAMENTE — inclusive 0 (o
+                // autor a fez não-imprimível de propósito). Sem `Flags`: a anotação NOVA (Id nulo) ou com Id do mPDF
+                // (inclusive a relida de um mPDF antigo, que não gravava /F) sai com Print (/F 4) — sem ele Acrobat e cia.
+                // a mostram na tela e a PULAM na impressão (PDF 32000 §12.5.3; bug de campo: a caixa branca de cobrir
+                // sumia do papel). Outro Id sem /F (anotação de outro programa) continua sem /F: a MESMA regra do reparo
+                // (`PareceIdDoMpdf`). Ver `AnnotationData.Flags`.
                 if (annotation.Flags is { } flags) markup.SetFlags(flags);
+                else if (annotation.Id is null || PareceIdDoMpdf(annotation.Id)) markup.SetFlags(PdfAnnotation.PRINT);
                 if (annotation.Content is not null) markup.SetContents(annotation.Content);
                 // /T é o campo de autor em anotações de marcação (PdfMarkupAnnotation herda
                 // GetTitle/SetTitle de PdfAnnotation) — confirmado via reflexão contra itext.kernel.dll
@@ -522,6 +528,80 @@ internal sealed class PdfEditor : IPdfEditor
         // Revisão F2, fix round 2: anotação/estrutura malformada que escapa do iText como exceção crua = nada a regenerar (o App abre
         // como antes), nunca uma exceção crua na abertura/no lote.
         catch (Exception ex) when (Malformado(ex)) { return null; }
+    }
+
+    /// Anotações que imprimem — ver o doc em Contract.cs. Mesma forma de `RegenerarAparenciasAusentes`: a 1ª passada
+    /// só LÊ (nada a fazer, ou documento assinado = null, sem reescrever o arquivo).
+    public byte[]? RepararImpressaoDasAnotacoes(byte[] pdf)
+    {
+        try
+        {
+            int paginas;
+            using (var probe = new PdfDocument(new PdfReader(new MemoryStream(pdf))))
+            {
+                if (!AnotacoesDoMpdfSemImpressao(probe).Any()) return null;
+                if (CountSignatures(probe) > 0) return null; // reescrever invalidaria a assinatura
+                // /Perms (direitos de uso UR/UR3 do Reader, DocMDP): assinados por quem os emitiu — a reescrita os quebra.
+                if (probe.GetCatalog().GetPdfObject().Get(PdfName.Perms) is not null) return null;
+                paginas = probe.GetNumberOfPages();
+            }
+            using var output = new MemoryStream();
+            using (var doc = new PdfDocument(new PdfReader(new MemoryStream(pdf)), new PdfWriter(output)))
+                foreach (var dict in AnotacoesDoMpdfSemImpressao(doc).ToList())
+                    dict.Put(PdfName.F, new PdfNumber(PdfAnnotation.PRINT));
+            var reparado = output.ToArray();
+            // Conferência do resultado (o App grava/assina estes bytes): reabre com o iText e confere as páginas; na
+            // dúvida, null = o chamador usa os bytes originais (o reparo nunca pode estragar um documento).
+            using (var confere = new PdfDocument(new PdfReader(new MemoryStream(reparado))))
+                if (confere.GetNumberOfPages() != paginas || AnotacoesDoMpdfSemImpressao(confere).Any()) return null;
+            return reparado;
+        }
+        catch (BadPasswordException ex) { throw WrapPassword(ex); }
+        catch (ITextException ex) { throw WrapGeneric(ex); }
+        // Estrutura malformada que escapa do iText como exceção crua = nada a reparar (grava como antes), nunca crua.
+        catch (Exception ex) when (Malformado(ex)) { return null; }
+    }
+
+    /// Subtipos que o `AddAnnotation` grava (`BuildAnnotation`): só estes são candidatos ao reparo — um Link/Widget/Popup
+    /// com /NM em forma de GUID nunca foi do mPDF.
+    private static readonly PdfName[] SubtiposDoMpdf =
+    {
+        PdfName.Highlight, PdfName.Underline, PdfName.StrikeOut, PdfName.Text, PdfName.FreeText,
+        PdfName.Ink, PdfName.Square, PdfName.Line, PdfName.Stamp,
+    };
+
+    /// `/NM` que o mPDF grava: `Guid.ToString("N")` (editor, Id nulo) ou `Guid.ToString()` = "D" (App: carimbo/imagem,
+    /// colar, replicar). Sempre minúsculas; o lift preserva o Id lido, então nenhum outro formato nasce no mPDF.
+    /// Regra ÚNICA de "anotação do mPDF" — usada pelo reparo (`RepararImpressaoDasAnotacoes`) e pelo `AddAnnotation`
+    /// (quem ganha Print quando não há `Flags`).
+    /// LIMITES CONHECIDOS (aceitos): (1) até a v2.16 o mPDF não preservava `/F` no lift, então uma anotação de OUTRO
+    /// programa movida/editada nessa época ficou com o /NM dela e sem /F — não é reparada (não tem a forma de GUID);
+    /// (2) uma anotação de outro programa SEM /F cujo /NM por acaso é um GUID em minúsculas é tomada como do mPDF e
+    /// passa a imprimir.
+    internal static bool PareceIdDoMpdf(string id) => NmDoMpdf.IsMatch(id);
+
+    private static readonly System.Text.RegularExpressions.Regex NmDoMpdf = new(
+        "^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// Dicionários das anotações sem `/F`, de subtipo do mPDF e com `/NM` de GUID (ver `RepararImpressaoDasAnotacoes`).
+    /// Lê o /Annots cru (não `GetAnnotations`, que pularia entradas que o iText não reconhece); entrada malformada é
+    /// ignorada.
+    private static IEnumerable<PdfDictionary> AnotacoesDoMpdfSemImpressao(PdfDocument doc)
+    {
+        for (int p = 1; p <= doc.GetNumberOfPages(); p++)
+        {
+            if (Opcional(() => doc.GetPage(p).GetPdfObject().GetAsArray(PdfName.Annots)) is not { } annots) continue;
+            for (int i = 0; i < annots.Size(); i++)
+            {
+                var dict = Opcional(() => annots.GetAsDictionary(i));
+                if (dict is null || dict.Get(PdfName.F) is not null) continue;
+                if (Opcional(() => dict.GetAsName(PdfName.Subtype)) is not { } subtipo
+                    || !SubtiposDoMpdf.Any(s => s.Equals(subtipo))) continue;
+                if (Opcional(() => dict.GetAsString(PdfName.NM)?.ToUnicodeString()) is not { } nm || !PareceIdDoMpdf(nm)) continue;
+                yield return dict;
+            }
+        }
     }
 
     /// Revisão F2, fix round 1 (A1) — ver o doc em Contract.cs (implementação em `DirecaoDoTexto.cs`).
