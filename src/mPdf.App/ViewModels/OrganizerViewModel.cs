@@ -279,7 +279,7 @@ public sealed partial class OrganizerViewModel : ObservableObject, IDisposable
             byte[]? extracted = await TryRunEditAsync(() =>
             {
                 var e = _editor.ExtractPages(pdfAntes, indexes);
-                return ImpressaoDasAnotacoes.Reparar(_editor, e) ?? e;
+                return _session.ComProtecao(ImpressaoDasAnotacoes.Reparar(_editor, e) ?? e); // PDF com senha: mantém a senha
             });
             if (extracted is null) return;
 

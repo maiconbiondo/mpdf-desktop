@@ -78,6 +78,8 @@ internal static class UiPromptsTestGuard
         UiPrompts.CreatePdfADialog = () => new ThrowingPdfADialogService();
         // Digitalizar (Tarefa 5):
         UiPrompts.CreateDigitalizarDialog = () => new ThrowingDigitalizarDialogService();
+        // PDF com senha (v2.24):
+        UiPrompts.CreateSenhaDePdfDialog = () => new ThrowingSenhaDePdfDialogService();
     }
 
     /// <summary>Plano 18 — seta `MPDF_CONFIG_DIR` pra uma pasta nova sob `Path.GetTempPath()`, única por
@@ -109,6 +111,12 @@ internal sealed class ThrowingFileDialogService : IFileDialogService
     public string? PickPdfToSaveAs(string currentPath) => throw UiPromptsTestGuard.Guard(nameof(UiPrompts.CreateFileDialog), "um IFileDialogService fake");
     public string? PickImageToImport() => throw UiPromptsTestGuard.Guard(nameof(UiPrompts.CreateFileDialog), "um IFileDialogService fake");
     public string? PickPdfToSave(string suggestedName) => throw UiPromptsTestGuard.Guard(nameof(UiPrompts.CreateFileDialog), "um IFileDialogService fake");
+}
+
+internal sealed class ThrowingSenhaDePdfDialogService : ISenhaDePdfDialogService
+{
+    public string? PedirSenha(string nomeDoArquivo, bool incorreta) =>
+        throw UiPromptsTestGuard.Guard(nameof(UiPrompts.CreateSenhaDePdfDialog), "um ISenhaDePdfDialogService fake");
 }
 
 internal sealed class ThrowingAnnotationTextDialogService : IAnnotationTextDialogService

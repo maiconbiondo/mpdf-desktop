@@ -140,6 +140,7 @@ public class UiPromptsGuardTests
         AssertFactorySwapped<ThrowingCorrigirTextoDialogService>(() => UiPrompts.CreateCorrigirTextoDialog(), nameof(UiPrompts.CreateCorrigirTextoDialog));
         AssertFactorySwapped<ThrowingMergeDialogService>(() => UiPrompts.CreateMergeDialog(), nameof(UiPrompts.CreateMergeDialog));
         AssertFactorySwapped<ThrowingSplitDialogService>(() => UiPrompts.CreateSplitDialog(), nameof(UiPrompts.CreateSplitDialog));
+        AssertFactorySwapped<ThrowingSenhaDePdfDialogService>(() => UiPrompts.CreateSenhaDePdfDialog(), nameof(UiPrompts.CreateSenhaDePdfDialog));
         AssertFactorySwapped<ThrowingConfirmCloseService>(() => UiPrompts.CreateConfirmClose(), nameof(UiPrompts.CreateConfirmClose));
         AssertFactorySwapped<ThrowingConfirmFlattenService>(() => UiPrompts.CreateConfirmFlatten(), nameof(UiPrompts.CreateConfirmFlatten));
         AssertFactorySwapped<ThrowingConfirmSaveBeforeSignService>(() => UiPrompts.CreateConfirmSaveBeforeSign(), nameof(UiPrompts.CreateConfirmSaveBeforeSign));

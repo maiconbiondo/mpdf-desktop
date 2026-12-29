@@ -98,6 +98,14 @@ public class Task4DialogosTests
         return d;
     });
 
+    [Fact] // PDF com senha (v2.24), já na 2ª tentativa (mensagem de senha incorreta visível)
+    public void SenhaDePdf_Render() => RenderDialog("13-senha-pdf", () =>
+    {
+        var d = new SenhaDePdfDialog("Extrato de teste.pdf", incorreta: true);
+        ((System.Windows.Controls.PasswordBox)d.FindName("SenhaBox")!).Password = "12345";
+        return d;
+    });
+
     [Fact]
     public void Exportar_Render() => RenderDialog("08-exportar", () =>
         new ExportImageDialog(new ExportImageViewModel(Fixtures.A4(), pageCount: 1, currentPageIndex: 0, baseFileName: "documento")));

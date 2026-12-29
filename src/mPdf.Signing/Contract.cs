@@ -133,6 +133,10 @@ public interface ISigningEngine
     /// Leitura pura, sem gate — lê inclusive de documentos assinados por certificados reais fora
     /// deste app (compat: `fixture-carimbo.pdf`, gerado no Marco 0 com o PoC self-signed antigo).
     IReadOnlyList<SignatureInfo> ReadSignatures(byte[] pdf);
+    /// PDF com senha: `pdf` é o arquivo ORIGINAL (cifrado) — a assinatura cobre os bytes cifrados. Membro com corpo só
+    /// para não obrigar os dublês de teste a implementá-lo.
+    IReadOnlyList<SignatureInfo> ReadSignatures(byte[] pdf, byte[] senha) =>
+        throw new NotSupportedException("Leitura de assinaturas de PDF com senha não suportada por este motor.");
 
     // --- Task 6 (Plano 4): preenchimento incremental de formulário em documento assinado ------------
     // Ver XML doc completo de `FillPermission` acima para a tabela de decisão DocMDP reconciliada.

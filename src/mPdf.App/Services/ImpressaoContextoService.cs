@@ -38,7 +38,8 @@ public static class ImpressaoContextoService
     /// invalido, sem impressora padrao, falha ao abrir/imprimir) vira `reportarErro`. Quem monta o
     /// paginator (DPI/tamanho de folha da fila padrao) e a `impressora` (seam), nao este metodo — e
     /// isso que permite testar a orquestracao inteira com um fake sem PrintQueue real.
-    public static void ImprimirSilencioso(string? caminho, IImpressoraPadrao impressora, Action<string> reportarErro)
+    public static void ImprimirSilencioso(string? caminho, IImpressoraPadrao impressora, Action<string> reportarErro,
+        ISenhaDePdfDialogService? senhas = null)
     {
         if (string.IsNullOrWhiteSpace(caminho) || !File.Exists(caminho)
             || !caminho.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
@@ -53,7 +54,8 @@ public static class ImpressaoContextoService
         }
         try
         {
-            var session = DocumentSession.Open(caminho);
+            // PDF com senha: pergunta (o usuário acabou de clicar em Imprimir); cancelar = não imprime, sem erro.
+            if (AberturaComSenha.Abrir(caminho, senhas ?? UiPrompts.CreateSenhaDePdfDialog()) is not { } session) return;
             impressora.Imprimir(session, Path.GetFileNameWithoutExtension(caminho));
         }
         catch (Exception ex) { reportarErro($"Nao foi possivel imprimir: {ex.Message}"); }

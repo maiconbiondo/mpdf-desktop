@@ -73,6 +73,8 @@ public class UiPromptsCoverageTests
         [("MainViewModel", "annotationDialog")] = "UiPrompts.CreateAnnotationDialog",
         // Digitalizar (Tarefa 5): diálogo de digitalização (aba nova / Inserir páginas -> Digitalizar…).
         [("MainViewModel", "digitalizarDialog")] = "UiPrompts.CreateDigitalizarDialog",
+        // PDF com senha (v2.24): pergunta a senha ao abrir.
+        [("MainViewModel", "senhaDePdfDialog")] = "UiPrompts.CreateSenhaDePdfDialog",
         [("OrganizerViewModel", "digitalizarDialog")] = "UiPrompts.CreateDigitalizarDialog",
         [("MainViewModel", "notifyInfo")] = "UiPrompts.NotifyInfo",
         [("MainViewModel", "mergeDialog")] = "UiPrompts.CreateMergeDialog",

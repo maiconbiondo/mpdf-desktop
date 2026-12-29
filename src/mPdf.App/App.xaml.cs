@@ -114,6 +114,15 @@ public partial class App : Application
         {
             try
             {
+                // Fechar o dialogo da senha (PDF protegido, v2.24) nao pode encerrar o app antes de imprimir: ele e a
+                // unica janela nesta hora. Este bloco sempre termina no Shutdown() explicito.
+                ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                // Aplica o tema persistido (mesma chamada de baixo) ANTES de mostrar qualquer dialogo: esta instancia
+                // efemera nunca chega la (Shutdown() logo abaixo), entao sem isto o dialogo de imprimir e o da senha
+                // sempre abriam no tema Escuro default. Best-effort (AppConfig.Load trata JsonException) e ja protegido
+                // pelo try/catch externo deste bloco -> CrashLog -> Shutdown.
+                Services.ThemeService.AplicarNoApp(new mPdf.Documents.AppConfig(mPdf.Documents.AppConfig.DefaultDirectory).ThemeMode);
+
                 if (ctxImpressao.Modo == Services.ModoImpressaoContexto.Silencioso)
                 {
                     Services.ImpressaoContextoService.ImprimirSilencioso(
@@ -126,16 +135,9 @@ public partial class App : Application
                         MessageBox.Show("Arquivo PDF nao encontrado ou invalido.", "mPDF", MessageBoxButton.OK, MessageBoxImage.Warning);
                     else
                     {
-                        // Aplica o tema persistido (mesma chamada de baixo, ~linha 153) ANTES de
-                        // mostrar o dialogo: esta instancia efemera nunca chega la (Shutdown() logo
-                        // abaixo), entao sem isto /printadv sempre abria no tema Escuro default,
-                        // ignorando um usuario que escolheu Claro numa sessao anterior. Best-effort
-                        // (AppConfig.Load trata JsonException) e ja protegido pelo try/catch externo
-                        // deste bloco -> CrashLog -> Shutdown.
-                        Services.ThemeService.AplicarNoApp(new mPdf.Documents.AppConfig(mPdf.Documents.AppConfig.DefaultDirectory).ThemeMode);
-
-                        var session = mPdf.Documents.DocumentSession.Open(ctxImpressao.Caminho);
-                        new Views.DialogoImpressao(session, System.IO.Path.GetFileNameWithoutExtension(ctxImpressao.Caminho)).ShowDialog();
+                        var session = Services.AberturaComSenha.Abrir(ctxImpressao.Caminho, Services.UiPrompts.CreateSenhaDePdfDialog());
+                        if (session is not null) // null = cancelou a senha
+                            new Views.DialogoImpressao(session, System.IO.Path.GetFileNameWithoutExtension(ctxImpressao.Caminho)).ShowDialog();
                     }
                 }
             }

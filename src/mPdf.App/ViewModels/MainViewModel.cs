@@ -252,8 +252,10 @@ public sealed partial class MainViewModel : ObservableObject
         ISobreDialogService? sobreDialog = null,
         IConfiguracoesDialogService? configuracoesDialog = null,
         ISignDialogService? signDialog = null,
-        IDigitalizarDialogService? digitalizarDialog = null)
+        IDigitalizarDialogService? digitalizarDialog = null,
+        ISenhaDePdfDialogService? senhaDePdfDialog = null)
     {
+        _senhaDePdfDialog = senhaDePdfDialog;
         _signDialog = signDialog;
         _digitalizarDialog = digitalizarDialog ?? UiPrompts.CreateDigitalizarDialog();
         _dialogs = dialogs;
@@ -364,10 +366,33 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
+    // PDF com senha (v2.24) — null = produção (UiPrompts), resolvido só quando um PDF pede senha.
+    private readonly ISenhaDePdfDialogService? _senhaDePdfDialog;
+
+    /// Abre a sessão; PDF com senha -> pergunta até acertar ou cancelar. (null, null) = cancelado. Ver `AberturaComSenha`.
+    private async Task<(DocumentSession? Sessao, PdfDestravado? Destravado)> AbrirSessaoAsync(string path, byte[]? senhaConhecida)
+    {
+        try { return (await DocumentSession.OpenAsync(path, _config.MaxUndoRamBytes, _config.MaxUndoSpillBytes), null); }
+        catch (ArgumentException)
+        {
+            if (await Task.Run(() => AberturaComSenha.LerSePedeSenha(path)) is not { } pdf) throw;
+            var aberto = senhaConhecida is null ? null : await Task.Run(() => SenhaDePdf.Destravar(pdf, senhaConhecida));
+            for (bool incorreta = false; aberto is null; incorreta = true)
+            {
+                var dialogo = _senhaDePdfDialog ?? UiPrompts.CreateSenhaDePdfDialog();
+                if (dialogo.PedirSenha(Path.GetFileName(path), incorreta) is not { } senha) return (null, null);
+                aberto = await Task.Run(() => SenhaDePdf.Destravar(pdf, senha));
+            }
+            var sessao = await Task.Run(() => AberturaComSenha.CriarSessao(path, aberto, _config.MaxUndoRamBytes, _config.MaxUndoSpillBytes));
+            return (sessao, aberto);
+        }
+    }
+
     /// Abre um PDF de disco numa aba (ou só seleciona a aba, se já aberto). `caminhoRecente`: o que entra na lista
     /// de recentes (o próprio PDF; numa conversão, o arquivo ORIGINAL — o PDF temporário nunca vai para os recentes).
     /// Devolve a aba (nova ou já existente) ou null se a abertura falhou (já notificada) ou já estava em voo.
-    private async Task<DocumentViewModel?> AbrirPdfAsync(string path, string? caminhoRecente)
+    /// `senhaConhecida`: a de um PDF protegido que o próprio app acabou de gravar (não pergunta de novo).
+    private async Task<DocumentViewModel?> AbrirPdfAsync(string path, string? caminhoRecente, byte[]? senhaConhecida = null)
     {
         // Dedupe (Task 7): mesmo caminho completo já aberto numa aba -> só seleciona, sem duplicar.
         // ANTES de tocar no arquivo (nem File.Exists) — se já está aberto, a leitura é desnecessária.
@@ -390,7 +415,8 @@ public sealed partial class MainViewModel : ObservableObject
             // Autor/CriarBackup desta janela (não um literal hardcoded), em vez de deixar OpenAsync cair
             // nos defaults de produção sempre (que TAMBÉM são 256 MB/2 GB hoje, mas só por coincidência
             // — uma config.json editada manualmente/uma futura tela de Settings precisa ser respeitada).
-            var session = await DocumentSession.OpenAsync(path, _config.MaxUndoRamBytes, _config.MaxUndoSpillBytes);
+            var (sessaoOuNull, destravado) = await AbrirSessaoAsync(path, senhaConhecida);
+            if (sessaoOuNull is not { } session) return null; // cancelou a senha: não é erro, o recente fica
 
             // Task 2 (Plano 3c) — `HasXfa` primeiro: o ÚNICO dos métodos de formulário que NUNCA lança
             // por causa de XFA (detector puro de presença da chave) — decide se `ReadFormFields` (que
@@ -456,7 +482,9 @@ public sealed partial class MainViewModel : ObservableObject
             }
 
             var signedFillPermission = FillPermission.NotSigned;
-            if (isSigned)
+            // PDF com senha e assinado: preencher acrescentaria a revisão sobre os bytes destravados e, ao gravar com a
+            // senha, quebraria a assinatura -> fica só para leitura (NotSigned = não preenchível, ver CanFillForms).
+            if (isSigned && destravado is null)
             {
                 try { signedFillPermission = await Task.Run(() => SigningEngineFactory.Create().CanFillIncremental(session.Snapshot)); }
                 catch { session.Dispose(); throw; }
@@ -491,6 +519,7 @@ public sealed partial class MainViewModel : ObservableObject
             doc.SeedFormFieldsCache(isXfaForm, formFields);
             // revisão M12: conversões feitas DENTRO da aba (Inserir no organizador) acendem o mesmo indicador da janela
             doc.IndicadorDeConversao = IniciarIndicadorDeConversao;
+            if (destravado is not null) doc.AvisoDeConversao = AberturaComSenha.Aviso(destravado, isSigned);
             Documents.Add(doc);
             SelectedDocument = doc;
             if (caminhoRecente is not null) // Digitalizar T5: a aba digitalizada só entra nos recentes ao ser salva
@@ -822,13 +851,13 @@ public sealed partial class MainViewModel : ObservableObject
                 // (o assinado nunca é reparado) — ver `ImpressaoDasAnotacoes`.
                 stripped = ImpressaoDasAnotacoes.Reparar(_editor, stripped) ?? stripped;
                 var path = BuildEditableCopyPath(originalPath);
-                DocumentSession.WriteNewFile(path, stripped);
+                DocumentSession.WriteNewFile(path, doc.Session.ComProtecao(stripped)); // PDF com senha: a cópia mantém a senha
                 return path;
             });
         }
         catch (Exception ex) { _notifyError(ex.Message); return; }
 
-        await OpenPath(newPath);
+        await AbrirPdfAsync(newPath, caminhoRecente: newPath, doc.Session.Protecao?.Senha);
     }
 
     private bool CanEditCopy() => SelectedDocument is { IsSignedDocument: true };
@@ -1278,7 +1307,7 @@ public sealed partial class MainViewModel : ObservableObject
         try
         {
             parts = await Task.Run(() => _editor.SplitByRanges(snapshot, ranges)
-                .Select(p => ImpressaoDasAnotacoes.Reparar(_editor, p) ?? p).ToList());
+                .Select(p => doc.Session.ComProtecao(ImpressaoDasAnotacoes.Reparar(_editor, p) ?? p)).ToList());
         }
         catch (PdfEditingException ex) { _notifyError(ex.Message); return; }
         catch (ArgumentException ex) { _notifyError(ex.Message); return; }

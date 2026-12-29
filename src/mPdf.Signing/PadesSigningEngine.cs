@@ -151,6 +151,7 @@ internal sealed class PadesSigningEngine : ISigningEngine
     }
 
     public IReadOnlyList<SignatureInfo> ReadSignatures(byte[] pdf) => SignatureReader.Read(pdf);
+    public IReadOnlyList<SignatureInfo> ReadSignatures(byte[] pdf, byte[] senha) => SignatureReader.Read(pdf, senha);
 
     // Task 6 (Plano 4): delega pra FormFillIncrementalEngine (mesmo espírito de ReadSignatures acima
     // delegar pra SignatureReader — uma classe por responsabilidade dentro do módulo).

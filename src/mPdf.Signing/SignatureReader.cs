@@ -21,11 +21,14 @@ namespace mPdf.Signing;
 /// iText/BCL escapar pro chamador por causa de um certificado/data embutido malformado.
 internal static class SignatureReader
 {
-    public static IReadOnlyList<SignatureInfo> Read(byte[] pdf)
+    /// `senha`: PDF cifrado — a assinatura cobre os bytes CIFRADOS, então só o arquivo original serve para conferi-la.
+    public static IReadOnlyList<SignatureInfo> Read(byte[] pdf, byte[]? senha = null)
     {
         try
         {
-            using var doc = new PdfDocument(new PdfReader(new MemoryStream(pdf)));
+            var props = new ReaderProperties();
+            if (senha is not null) props.SetPassword(senha);
+            using var doc = new PdfDocument(new PdfReader(new MemoryStream(pdf), props));
             var util = new SignatureUtil(doc);
             // Task 4 (Plano 4): mesma instância de PdfAcroForm reusada pra TODAS as assinaturas deste
             // documento — GetAcroForm(doc, false) nunca cria o dicionário /AcroForm à toa (mesmo

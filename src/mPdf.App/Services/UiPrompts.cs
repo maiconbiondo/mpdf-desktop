@@ -158,6 +158,10 @@ public static class UiPrompts
     /// (abre uma `Window` real — e a câmera).</summary>
     public static Func<IDigitalizarDialogService> CreateDigitalizarDialog { get; set; } = () => new DigitalizarDialogService();
 
+    /// <summary>Senha de um PDF protegido (v2.24 — <see cref="SenhaDePdfDialogService"/>) — default do parâmetro
+    /// `senhaDePdfDialog` de `MainViewModel` e do imprimir pelo menu do Explorer.</summary>
+    public static Func<ISenhaDePdfDialogService> CreateSenhaDePdfDialog { get; set; } = () => new SenhaDePdfDialogService();
+
     // ---- Implementações de PRODUÇÃO (texto/ícone preservados byte-a-byte dos VMs originais) ---------
 
     private static void ProductionNotifyInfo(string message) =>

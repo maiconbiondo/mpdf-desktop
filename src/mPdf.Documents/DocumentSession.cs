@@ -271,15 +271,42 @@ public sealed class DocumentSession : IDisposable
         return session;
     }
 
-    private DocumentSession(string path, byte[] snapshot, long maxRamBytes, long maxSpillBytes)
+    /// PDF com senha para abrir (v2.24), já destravado em memória pelo App; `null` = documento comum.
+    public ProtecaoDaSessao? Protecao { get; }
+    private readonly byte[]? _snapshotDaAbertura; // só com `Protecao`: enquanto for o snapshot corrente, grava o original
+
+    /// Sessão sobre um PDF com senha: `destravado` é o que o app lê e edita; ao gravar, a proteção volta.
+    public static DocumentSession AbrirProtegido(string path, byte[] destravado, ProtecaoDaSessao protecao,
+        long maxRamBytes = DefaultMaxUndoRamBytes, long maxSpillBytes = DefaultMaxUndoSpillBytes)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ArgumentNullException.ThrowIfNull(destravado);
+        ArgumentNullException.ThrowIfNull(protecao);
+        return new DocumentSession(path, destravado, maxRamBytes, maxSpillBytes, protecao);
+    }
+
+    /// `pdf` (derivado deste documento: páginas extraídas, partes, cópia editável) com a proteção do original;
+    /// documento sem senha devolve `pdf` como está.
+    public byte[] ComProtecao(byte[] pdf) => Protecao is { } p ? p.Proteger(pdf) : pdf;
+
+    /// O que vai para o disco. Documento com senha sem nenhuma alteração sai byte a byte igual ao original (preserva
+    /// também as assinaturas); alterado, é protegido de novo com a mesma senha.
+    private byte[] BytesParaGravar(byte[] snapshot) => Protecao is not { } p ? snapshot
+        : ReferenceEquals(snapshot, _snapshotDaAbertura) ? p.Original
+        : p.Proteger(snapshot);
+
+    private DocumentSession(string path, byte[] snapshot, long maxRamBytes, long maxSpillBytes, ProtecaoDaSessao? protecao = null)
+    {
+        Protecao = protecao;
+        _snapshotDaAbertura = protecao is null ? null : snapshot;
         FilePath = path;
         Snapshot = snapshot;
         Renderer = new PdfDocumentRenderer(snapshot);
         PageSizes = BuildPageSizes(Renderer);
         _lastSavedHash = ComputeHash(snapshot);
         IsDirty = false;
-        _undoRedo = new SnapshotStack(MaxSnapshotsInMemory, NewUndoSpillDirectory(), maxRamBytes, maxSpillBytes);
+        _undoRedo = new SnapshotStack(MaxSnapshotsInMemory, NewUndoSpillDirectory(), maxRamBytes, maxSpillBytes,
+            cifrarDisco: protecao is not null);
         // Task 1 (Plano 5): mesmo exemplar de fiação de evento que o resto da classe (CanUndoRedoChanged
         // compondo _undoRedo.CanUndo/CanRedo) — aqui o evento MECÂNICO de SnapshotStack (dispara a CADA
         // descarte genuíno) vira o evento PÚBLICO com latch "1x por documento" (ver doc XML acima).
@@ -500,7 +527,7 @@ public sealed class DocumentSession : IDisposable
         ArgumentNullException.ThrowIfNull(config);
         bool createBackup = config.CriarBackup && !_hasSavedOnce;
         var bytes = Snapshot;
-        AtomicWrite(FilePath, bytes, createBackup ? FilePath + ".bak" : null);
+        AtomicWrite(FilePath, BytesParaGravar(bytes), createBackup ? FilePath + ".bak" : null);
         return new GravacaoEmDisco(FilePath, bytes, ComputeHash(bytes), salvarComo: false);
     }
 
@@ -509,7 +536,7 @@ public sealed class DocumentSession : IDisposable
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         var bytes = Snapshot;
-        AtomicWrite(path, bytes, null);
+        AtomicWrite(path, BytesParaGravar(bytes), null);
         return new GravacaoEmDisco(path, bytes, ComputeHash(bytes), salvarComo: true);
     }
 
@@ -579,6 +606,8 @@ public sealed class DocumentSession : IDisposable
                 "CommitSigned chamado fora do funil TryBeginEdit — o comando de assinar precisa armar " +
                 "Session.TryBeginEdit() ANTES de assinar e chamar CommitSigned ainda dentro do mesmo par " +
                 "TryBeginEdit/EndEdit (mesmo contrato documentado em TryBeginEdit/EndEdit acima).");
+        if (Protecao is not null) // regravar protegido quebraria a assinatura; em claro, perderia a senha do original
+            throw new InvalidOperationException("CommitSigned não se aplica a um PDF com senha — grave o assinado em outro arquivo.");
 
         var newRenderer = new PdfDocumentRenderer(signedBytes); // valida o PDF; nada mutado ainda (mesmo contrato de Apply)
         var newSizes = BuildPageSizes(newRenderer);
@@ -856,6 +885,10 @@ public sealed class DocumentSession : IDisposable
         catch { /* melhor esforço — nunca pode impedir o app de abrir */ }
     }
 }
+
+/// Proteção de um PDF com senha aberto numa `DocumentSession` (v2.24). `Original` = bytes do arquivo, cifrados;
+/// `Senha` = a que o abriu (para ler as assinaturas direto do original); `Proteger` repõe a senha em bytes destravados.
+public sealed record ProtecaoDaSessao(byte[] Original, byte[] Senha, Func<byte[], byte[]> Proteger);
 
 /// Resultado da fase de DISCO de `DocumentSession.GravarSalvar`/`GravarSalvarComo` — entregue a
 /// `DocumentSession.ConcluirGravacao` na thread da UI. Opaco fora do assembly (só a sessão o cria).

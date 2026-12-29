@@ -101,6 +101,8 @@ public static class Ph
         ["text-align-left"] = "\uE484",
         ["text-align-center"] = "\uE480",
         ["text-align-right"] = "\uE486",
+        // PDF com senha (v2.24): cadeado do dialogo. Phosphor 2.1 (style-regular.css: \e2fa).
+        ["lock"] = "\uE2FA",
     };
 
     /// Glifo do icone nome. Lanca KeyNotFoundException (com o nome) se o icone nao esta no mapa - falha

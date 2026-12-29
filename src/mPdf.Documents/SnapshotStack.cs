@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+
 namespace mPdf.Documents;
 
 /// Pilha de desfazer/refazer (Task 4, Plano 3a) — PURA e testável: não conhece PDF, `DocumentSession`
@@ -62,7 +64,10 @@ public sealed class SnapshotStack : IDisposable
     /// cheios ao mesmo tempo), mas `ApplyEdit` limpa `_redo` a CADA edição nova (`SnapshotStack.Push`,
     /// doc XML acima) — na prática `_redo` raramente acumula bytes, o caso combinado é o passageiro, não
     /// o estacionário.
-    public SnapshotStack(int maxInMemory, string spillDirectory, long maxRamBytes, long maxSpillBytes)
+    ///
+    /// `cifrarDisco` (v2.24, PDF com senha): os arquivos espalhados vão cifrados com uma chave aleatória que só existe
+    /// na memória deste processo — o conteúdo destravado de um PDF protegido nunca toca o disco em claro.
+    public SnapshotStack(int maxInMemory, string spillDirectory, long maxRamBytes, long maxSpillBytes, bool cifrarDisco = false)
     {
         if (maxInMemory < 1)
             throw new ArgumentOutOfRangeException(nameof(maxInMemory), "É preciso manter pelo menos 1 snapshot em RAM.");
@@ -74,8 +79,9 @@ public sealed class SnapshotStack : IDisposable
 
         SpillDirectory = spillDirectory;
         Directory.CreateDirectory(spillDirectory);
-        _undo = new SpillableStack(maxInMemory, spillDirectory, "undo", maxRamBytes, maxSpillBytes);
-        _redo = new SpillableStack(maxInMemory, spillDirectory, "redo", maxRamBytes, maxSpillBytes);
+        byte[]? chave = cifrarDisco ? RandomNumberGenerator.GetBytes(32) : null;
+        _undo = new SpillableStack(maxInMemory, spillDirectory, "undo", maxRamBytes, maxSpillBytes, chave);
+        _redo = new SpillableStack(maxInMemory, spillDirectory, "redo", maxRamBytes, maxSpillBytes, chave);
         _undo.EntryDiscarded += OnEntryDiscarded;
         _redo.EntryDiscarded += OnEntryDiscarded;
     }
@@ -184,6 +190,7 @@ public sealed class SnapshotStack : IDisposable
         private readonly string _filePrefix;
         private readonly long _maxRamBytes;
         private readonly long _maxSpillBytes;
+        private readonly byte[]? _chave; // null = arquivos em claro (documento sem senha)
         private readonly List<Entry> _entries = [];
         private int _nextFileId;
         private int _firstInMemoryIndex; // ver INVARIANTE no doc XML da classe
@@ -195,8 +202,9 @@ public sealed class SnapshotStack : IDisposable
         /// agrega os 2 `EntryDiscarded`, de `_undo` e `_redo`).
         public event EventHandler? EntryDiscarded;
 
-        public SpillableStack(int maxInMemory, string directory, string filePrefix, long maxRamBytes, long maxSpillBytes)
+        public SpillableStack(int maxInMemory, string directory, string filePrefix, long maxRamBytes, long maxSpillBytes, byte[]? chave)
         {
+            _chave = chave;
             _maxInMemory = maxInMemory;
             _directory = directory;
             _filePrefix = filePrefix;
@@ -246,7 +254,7 @@ public sealed class SnapshotStack : IDisposable
             int index = _firstInMemoryIndex;
             var entry = _entries[index];
             string path = Path.Combine(_directory, $"{_filePrefix}-{_nextFileId++}.bin");
-            File.WriteAllBytes(path, entry.Bytes!);
+            File.WriteAllBytes(path, Cifrar(entry.Bytes!));
             long length = entry.Bytes!.LongLength;
             _entries[index] = Entry.OnDisk(path, length);
             _inMemoryBytes -= length;
@@ -284,7 +292,7 @@ public sealed class SnapshotStack : IDisposable
 
                 if (entry.IsSpilled)
                 {
-                    value = File.ReadAllBytes(entry.Path!);
+                    value = Decifrar(File.ReadAllBytes(entry.Path!));
                     TryDeleteSilently(entry.Path!);
                     _spilledBytes -= entry.Length;
                 }
@@ -298,6 +306,22 @@ public sealed class SnapshotStack : IDisposable
                 if (_firstInMemoryIndex > _entries.Count) _firstInMemoryIndex = _entries.Count;
                 return true;
             }
+        }
+
+        private byte[] Cifrar(byte[] claro)
+        {
+            if (_chave is null) return claro;
+            using var aes = Aes.Create();
+            aes.Key = _chave;
+            return [.. aes.IV, .. aes.EncryptCbc(claro, aes.IV)]; // IV aleatório por arquivo
+        }
+
+        private byte[] Decifrar(byte[] disco)
+        {
+            if (_chave is null) return disco;
+            using var aes = Aes.Create();
+            aes.Key = _chave;
+            return aes.DecryptCbc(disco.AsSpan(16), disco.AsSpan(0, 16));
         }
 
         public void Clear()

@@ -528,6 +528,10 @@ public partial class DialogoImpressao : Window
         finally { PendingDisposals.Enqueue(pag.Dispose); }
     }
 
+    /// PDF com senha: o arquivo imposto mantém a senha do original.
+    internal byte[] GerarPdfImposto(List<ColocacaoFolha> col, double fw, double fh) =>
+        _session.ComProtecao(PdfEditorFactory.Create().ImporEmFolhas(_snapshot, col, fw, fh));
+
     private void SalvarPdf_Click(object sender, RoutedEventArgs e)
     {
         AtualizarSelecao();
@@ -537,8 +541,7 @@ public partial class DialogoImpressao : Window
             var (col, fw, fh) = CalcularColocacoesPdf();
             if (col.Count == 0) { MessageBox.Show("Não há páginas para impor.", "mPDF", MessageBoxButton.OK, MessageBoxImage.Information); return; }
 
-            IPdfEditor editor = PdfEditorFactory.Create();
-            var bytes = editor.ImporEmFolhas(_snapshot, col, fw, fh);
+            var bytes = GerarPdfImposto(col, fw, fh);
 
             var nome = _session.FileName;
             var baseNome = string.IsNullOrEmpty(nome) ? "documento" : Path.GetFileNameWithoutExtension(nome);

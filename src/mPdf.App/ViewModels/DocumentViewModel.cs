@@ -3707,6 +3707,8 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
                 string msg = "PDF/A gerado.";
                 if (IsSignedDocument)
                     msg += " Atenção: o arquivo gerado NÃO está assinado (para PDF/A assinado, gere e depois assine).";
+                if (Session.Protecao is not null)
+                    msg += " Atenção: o formato PDF/A não aceita senha, então o arquivo gerado abre SEM senha.";
                 _notifyInfo(msg);
             }
         }
@@ -3805,7 +3807,8 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
     /// documento JÁ assinado é o caso de USO CENTRAL de assinatura incremental (2ª, 3ª assinatura) — o
     /// brief é explícito: "a SIGNED doc CAN be signed again — incremental! CanExecute must NOT gate on
     /// !IsSignedDocument".
-    private bool CanSign() => !IsXfaForm && !Session.IsEditInFlight && ActiveTool != AnnotationTool.SignatureStamp;
+    /// PDF com senha JÁ assinado: não — a nova assinatura iria sobre a cópia destravada, onde a anterior não confere.
+    private bool CanSign() => !(IsSignedDocument && Session.Protecao is not null) && !IsXfaForm && !Session.IsEditInFlight && ActiveTool != AnnotationTool.SignatureStamp;
 
     /// Reavalia `SignCommand.CanExecute` quando `ActiveTool` muda — cobre especificamente a entrada/
     /// saída do modo de colocação do carimbo de assinatura (`CanSign` acima compõe `ActiveTool`). As
@@ -4331,7 +4334,8 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
         try { _writeAllBytes(destino, signed); }
         catch (IOException ex) { _notifyError($"Não foi possível salvar o documento assinado: {ex.Message}"); return false; }
 
-        _notifyInfo(SignedDocumentNotice);
+        _notifyInfo(Session.Protecao is null ? SignedDocumentNotice
+            : SignedDocumentNotice + " O arquivo assinado foi salvo SEM a senha do original, para poder ser validado e protocolado.");
         await _openSavedDocument(destino); // abre o assinado numa aba nova (original fica intocado)
         return true;
     }
@@ -4979,7 +4983,14 @@ public sealed partial class DocumentViewModel : ObservableObject, IDisposable
     {
         byte[] snapshot = Session.Snapshot;
         IReadOnlyList<SignatureInfo> read;
-        try { read = await Task.Run(() => _signingEngine.ReadSignatures(snapshot)); }
+        // PDF com senha: a assinatura cobre os bytes cifrados do arquivo — conferir no snapshot destravado a acusaria de
+        // quebrada. Documento assinado com senha não é editável aqui, então o original é sempre o estado corrente.
+        var protecao = Session.Protecao;
+        try
+        {
+            read = await Task.Run(() => protecao is null ? _signingEngine.ReadSignatures(snapshot)
+                : _signingEngine.ReadSignatures(protecao.Original, protecao.Senha));
+        }
         catch (Exception) { return; }
         if (!ReferenceEquals(Session.Snapshot, snapshot)) return; // obsoleto — mesma higiene de RefreshOutlineAsync
         SignatureRows = read.Select((info, i) => new SignatureRowViewModel(info, i + 1, read.Count)).ToArray();
