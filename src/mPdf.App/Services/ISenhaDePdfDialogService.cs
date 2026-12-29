@@ -18,7 +18,8 @@ public sealed class SenhaDePdfDialogService : ISenhaDePdfDialogService
             // Arquivo aberto pelo Explorer com o mPDF minimizado: sem isto a pergunta ficaria escondida com a janela.
             if (dona.WindowState == System.Windows.WindowState.Minimized) dona.WindowState = System.Windows.WindowState.Normal;
             dona.Activate();
-            dialog.Owner = dona;
+            // Assinar em lote pergunta com a janela do lote aberta: a senha tem de ficar na frente dela.
+            dialog.Owner = dona.OwnedWindows.OfType<Views.BatchSignDialog>().FirstOrDefault(w => w.IsVisible) ?? dona;
         }
         else
             dialog.WindowStartupLocation = System.Windows.WindowStartupLocation.CenterScreen;

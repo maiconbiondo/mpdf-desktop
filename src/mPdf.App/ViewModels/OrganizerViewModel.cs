@@ -82,6 +82,7 @@ public sealed partial class OrganizerViewModel : ObservableObject, IDisposable
     private readonly Func<IDisposable?>? _indicarConversao;
     // Digitalizar (Tarefa 5): "Inserir páginas -> Digitalizar…" — mesma disciplina de injeção via UiPrompts.
     private readonly IDigitalizarDialogService _digitalizarDialog;
+    private readonly ISenhaDePdfDialogService? _senhaDePdfDialog; // null = UiPrompts, só quando precisar
 
     public OrganizerViewModel(
         DocumentSession session,
@@ -92,8 +93,10 @@ public sealed partial class OrganizerViewModel : ObservableObject, IDisposable
         Action<string>? notifyInfo = null,
         Action<string>? avisoNaoBloqueante = null,
         Func<IDisposable?>? indicarConversao = null,
-        IDigitalizarDialogService? digitalizarDialog = null)
+        IDigitalizarDialogService? digitalizarDialog = null,
+        ISenhaDePdfDialogService? senhaDePdfDialog = null)
     {
+        _senhaDePdfDialog = senhaDePdfDialog;
         _session = session;
         _editor = editor;
         _notifyError = notifyError;
@@ -341,6 +344,17 @@ public sealed partial class OrganizerViewModel : ObservableObject, IDisposable
                 var lido = await ImportacaoDeArquivos.ConvertToPdfAsync(path, _editor);
                 source = lido.Pdf;
                 avisoDaConversao = lido.Aviso;
+                // PDF com senha (v2.25): as páginas seguem a proteção do documento que as RECEBE.
+                if (!ImportacaoDeArquivos.PrecisaConverter(path))
+                {
+                    var (cancelado, aberto) = await new SenhasDaOperacao(_senhaDePdfDialog).DestravarAsync(Path.GetFileName(path), source);
+                    if (cancelado) return;
+                    if (aberto is not null)
+                    {
+                        source = aberto.Bytes;
+                        if (_session.Protecao is null) avisoDaConversao = AvisoOrigemComSenha;
+                    }
+                }
             }
             catch (Exception ex) { _notifyError(ex.Message); return; }
 
@@ -368,6 +382,9 @@ public sealed partial class OrganizerViewModel : ObservableObject, IDisposable
         try { await InserirFonteAsync(resultado.Pdf, avisoDaConversao: null); }
         finally { _session.EndEdit(); }
     }
+
+    internal const string AvisoOrigemComSenha =
+        "As páginas inseridas vieram de um PDF com senha, mas este documento não tem senha: ao salvar, elas ficam sem proteção.";
 
     internal const string MensagemDigitalizacaoNaoInserida =
         "A digitalização não foi inserida: outra operação no arquivo ainda está em andamento. Aguarde e digitalize de novo.";

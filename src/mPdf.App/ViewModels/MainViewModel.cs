@@ -1210,6 +1210,28 @@ public sealed partial class MainViewModel : ObservableObject
         catch (Exception ex) { _notifyError(PrefixoErroAbrir + ex.Message); return; }
         finally { if (converte) { _conversoesEmVoo--; AtualizarIndicadorAbrindo(); } }
 
+        // PDF com senha (v2.25): destrava cada um; o arquivo unificado leva a senha do PRIMEIRO protegido (nunca sai
+        // desprotegido sem o usuário saber). Desistir de uma senha cancela tudo: o resultado sairia sem páginas pedidas.
+        PdfDestravado? protecao = null;
+        string? nomeDaProtecao = null;
+        var outrosProtegidos = new List<PdfDestravado>();
+        var senhas = new SenhasDaOperacao(_senhaDePdfDialog);
+        try
+        {
+            for (int i = 0; i < inputs.Length; i++)
+            {
+                if (ImportacaoDeArquivos.PrecisaConverter(paths[i])) continue; // PDF gerado aqui mesmo
+                string nome = Path.GetFileName(paths[i]);
+                var (cancelado, aberto) = await senhas.DestravarAsync(nome, inputs[i]);
+                if (cancelado) return;
+                if (aberto is null) continue;
+                inputs[i] = aberto.Bytes;
+                if (protecao is null) (protecao, nomeDaProtecao) = (aberto, nome);
+                else outrosProtegidos.Add(aberto);
+            }
+        }
+        catch (PdfEditingException ex) { _notifyError(ex.Message); return; }
+
         // C1 (revisão final pré-merge): `MergeDocuments` agora tira o widget visual de assinatura de
         // CADA fonte antes de mesclar (ver `PdfEditor.MergeDocuments`) — o arquivo unificado NUNCA fica
         // com um carimbo "assinado" órfão, mas se uma ou mais fontes ESTAVAM assinadas, o resultado sai
@@ -1234,7 +1256,8 @@ public sealed partial class MainViewModel : ObservableObject
             merged = await Task.Run(() =>
             {
                 var m = _editor.MergeDocuments(inputs);
-                return ImpressaoDasAnotacoes.Reparar(_editor, m) ?? m;
+                m = ImpressaoDasAnotacoes.Reparar(_editor, m) ?? m;
+                return protecao?.ProtegerJunto(m, outrosProtegidos) ?? m;
             });
         }
         catch (PdfEditingException ex) { _notifyError(ex.Message); return; }
@@ -1251,8 +1274,15 @@ public sealed partial class MainViewModel : ObservableObject
             message += " Atenção: um ou mais documentos de origem estavam assinados. O arquivo gerado NÃO está assinado.";
         // Task 5 (plano 2026-10-17): o que a conversão deixou de fora (imagens do RTF) — junto da confirmação.
         foreach (var aviso in avisos) message += " " + aviso;
+        if (protecao is not null)
+        {
+            message += $" Ele abre com a mesma senha que você digitou para '{nomeDaProtecao}'.";
+            if (protecao.SenhaDeAberturaDesconhecida)
+                message += " É a senha de permissões do autor: a outra senha, a de abertura, não abre o arquivo novo.";
+        }
         _notifyInfo(message);
-        await OpenPath(savePath);
+        if (protecao is null) await OpenPath(savePath);
+        else await AbrirPdfAsync(savePath, savePath, protecao.SenhaUsada); // não pergunta de novo
     }
 
     /// 🔀 Dividir (brief) — precisa de um documento ABERTO (a fonte das páginas). Diálogo coleta a
@@ -1364,7 +1394,8 @@ public sealed partial class MainViewModel : ObservableObject
         var vm = new BatchSignViewModel(
             _listSigningCertificates(),
             isPathOpen: IsPathOpenInAnyTab,
-            pickFiles: PickPdfFilesForBatch);
+            pickFiles: PickPdfFilesForBatch,
+            senhaDePdfDialog: _senhaDePdfDialog);
         // A costura de rotação do carimbo do lote agora vive inteiramente no motor
         // (PadesSigningEngine + DisplayFrame, que lê o /Rotate sozinho) — o BatchSignViewModel não precisa
         // mais de IPdfEditor.

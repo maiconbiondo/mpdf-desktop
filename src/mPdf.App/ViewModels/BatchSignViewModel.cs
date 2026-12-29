@@ -88,6 +88,8 @@ public sealed partial class BatchSignViewModel : ObservableObject
     private readonly ISigningEngine _signingEngine;
     private readonly IPdfEditor _editor;
 
+    private readonly ISenhaDePdfDialogService? _senhaDePdfDialog; // null = UiPrompts, só quando precisar
+
     private bool _cancelRequested;
 
     public IReadOnlyList<BatchCertificateItem> Certificates { get; }
@@ -124,8 +126,10 @@ public sealed partial class BatchSignViewModel : ObservableObject
         Func<string, bool> isPathOpen,
         Func<IReadOnlyList<string>?> pickFiles,
         ISigningEngine? signingEngine = null,
-        IPdfEditor? editor = null)
+        IPdfEditor? editor = null,
+        ISenhaDePdfDialogService? senhaDePdfDialog = null)
     {
+        _senhaDePdfDialog = senhaDePdfDialog;
         Certificates = certificates.Select(c => new BatchCertificateItem(c)).ToList();
         _isPathOpen = isPathOpen;
         _pickFiles = pickFiles;
@@ -206,14 +210,26 @@ public sealed partial class BatchSignViewModel : ObservableObject
         WasCancelled = false;
         var collected = new List<BatchSignFileResult>();
 
+        // PDF com senha (v2.25): pergunta TODAS antes de assinar o 1º — o lote não para no meio esperando alguém.
+        var senhas = new SenhasDaOperacao(_senhaDePdfDialog);
+        var preparados = new List<(byte[]? Senha, BatchSignFileResult? Recusa)>();
+        foreach (string path in toProcess)
+        {
+            if (_cancelRequested) break; // o laço abaixo registra o cancelamento
+            ProgressText = $"Verificando arquivo {preparados.Count + 1} de {toProcess.Count}…";
+            preparados.Add(await PrepararSenhaAsync(path, senhas));
+        }
+
         for (int i = 0; i < toProcess.Count; i++)
         {
             if (_cancelRequested) { WasCancelled = true; break; }
             string path = toProcess[i];
+            var (senha, recusa) = preparados[i];
+            if (recusa is not null) { collected.Add(recusa); continue; }
             ProgressText = $"Assinando arquivo {i + 1} de {toProcess.Count}…";
             // StaTask (NÃO Task.Run): SignOneFile chama o motor de assinatura, que toca a chave do
             // token/A3 — o diálogo de PIN do middleware (ex.: SafeSign) só abre em thread STA. Ver StaTask.
-            var result = await StaTask.Run(() => SignOneFile(path, cert, reasonValue, locationValue, placeStampValue));
+            var result = await StaTask.Run(() => SignOneFile(path, senha, cert, reasonValue, locationValue, placeStampValue));
             collected.Add(result);
         }
 
@@ -230,17 +246,38 @@ public sealed partial class BatchSignViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanCancel))]
     private void Cancel() => _cancelRequested = true;
 
+    /// A senha de `path` (null = não precisa) ou o resultado de falha dele. Nunca lança: um arquivo não aborta o lote.
+    private async Task<(byte[]? Senha, BatchSignFileResult? Recusa)> PrepararSenhaAsync(string path, SenhasDaOperacao senhas)
+    {
+        string nome = Path.GetFileName(path);
+        BatchSignFileResult Recusa(string motivo) => new(nome, Succeeded: false, $"{nome}: {motivo}");
+        try
+        {
+            if (await Task.Run(() => AberturaComSenha.LerSePedeSenha(path)) is not { } pdf) return (null, null);
+            var (cancelado, aberto) = await senhas.DestravarAsync(nome, pdf);
+            if (cancelado) return (null, Recusa("não foi assinado, a senha não foi informada."));
+            if (aberto is null) return (null, null);
+            // A nova assinatura iria sobre a cópia destravada, onde a anterior não confere (mesma regra de `CanSign`).
+            if (await Task.Run(() => _editor.HasSignatures(aberto.Bytes)))
+                return (null, Recusa("tem senha e já está assinado. Assinar de novo invalidaria a assinatura que ele já tem."));
+            return (aberto.SenhaUsada, null);
+        }
+        catch (Exception ex) { return (null, Recusa(ex.Message)); }
+    }
+
     /// Assina UM arquivo, do disco até o arquivo de saída gravado — nunca deixa uma exceção escapar
     /// (contrato central do brief: "erro em um arquivo não aborta o lote"). Mensagem de falha: EXATO
     /// formato do brief, "`nome.pdf`: &lt;mensagem tipada&gt;" — `ex.Message` já vem pt-BR de qualquer
     /// camada que a produziu (I/O, `PdfDocumentRenderer`, `ISigningEngine`).
     private BatchSignFileResult SignOneFile(
-        string path, X509Certificate2 certificate, string? reason, string? location, bool placeStamp)
+        string path, byte[]? senha, X509Certificate2 certificate, string? reason, string? location, bool placeStamp)
     {
         string fileName = Path.GetFileName(path);
         try
         {
-            byte[] pdf = File.ReadAllBytes(path);
+            byte[] pdf = senha is null ? File.ReadAllBytes(path)
+                : SenhaDePdf.Destravar(AberturaComSenha.Ler(path), senha)?.Bytes
+                    ?? throw new PdfEditingException("o arquivo mudou enquanto o lote rodava. Tente de novo.");
             // Revisão F2 (A7): Linhas/Setas gravadas até a v2.16 sem /AP (invisíveis no mPDF) ganham o /AP ANTES de
             // assinar — depois de assinado o documento não pode mais ser reescrito e elas ficariam invisíveis para
             // sempre. O reparo REESCREVE o arquivo (o /Rect de cada Linha ganha a margem da espessura/ponta, além do
@@ -292,7 +329,8 @@ public sealed partial class BatchSignViewModel : ObservableObject
             string outputPath = BuildSignedOutputPath(path);
             DocumentSession.WriteNewFile(outputPath, signed); // atômica (temp + move), original nunca tocado
 
-            return new BatchSignFileResult(fileName, Succeeded: true, $"{fileName} assinado");
+            return new BatchSignFileResult(fileName, Succeeded: true,
+                senha is null ? $"{fileName} assinado" : $"{fileName} assinado. A cópia assinada foi gravada SEM senha.");
         }
         catch (PdfStampRotationException ex)
         {

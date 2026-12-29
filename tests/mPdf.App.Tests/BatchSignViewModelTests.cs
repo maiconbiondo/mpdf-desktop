@@ -262,7 +262,8 @@ public class BatchSignViewModelTests : IDisposable
         await vm.StartCommand.ExecuteAsync(null);
 
         Assert.Equal(
-            ["Assinando arquivo 1 de 3…", "Assinando arquivo 2 de 3…", "Assinando arquivo 3 de 3…"],
+            ["Verificando arquivo 1 de 3…", "Verificando arquivo 2 de 3…", "Verificando arquivo 3 de 3…",
+             "Assinando arquivo 1 de 3…", "Assinando arquivo 2 de 3…", "Assinando arquivo 3 de 3…"],
             progressUpdates);
     }
 

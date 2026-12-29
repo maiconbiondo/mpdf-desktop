@@ -75,6 +75,8 @@ public class UiPromptsCoverageTests
         [("MainViewModel", "digitalizarDialog")] = "UiPrompts.CreateDigitalizarDialog",
         // PDF com senha (v2.24): pergunta a senha ao abrir.
         [("MainViewModel", "senhaDePdfDialog")] = "UiPrompts.CreateSenhaDePdfDialog",
+        [("OrganizerViewModel", "senhaDePdfDialog")] = "UiPrompts.CreateSenhaDePdfDialog", // v2.25: Inserir PDF com senha
+        [("BatchSignViewModel", "senhaDePdfDialog")] = "UiPrompts.CreateSenhaDePdfDialog", // v2.25: Assinar em lote
         [("OrganizerViewModel", "digitalizarDialog")] = "UiPrompts.CreateDigitalizarDialog",
         [("MainViewModel", "notifyInfo")] = "UiPrompts.NotifyInfo",
         [("MainViewModel", "mergeDialog")] = "UiPrompts.CreateMergeDialog",
@@ -111,7 +113,7 @@ public class UiPromptsCoverageTests
     private static readonly Type[] TargetVmTypes =
     [
         typeof(DocumentViewModel), typeof(OrganizerViewModel), typeof(MainViewModel), typeof(SobreViewModel),
-        typeof(ConfiguracoesViewModel),
+        typeof(ConfiguracoesViewModel), typeof(BatchSignViewModel),
     ];
 
     [Fact]

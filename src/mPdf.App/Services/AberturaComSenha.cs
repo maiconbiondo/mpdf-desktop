@@ -18,13 +18,19 @@ public static class AberturaComSenha
     internal const string AvisoAssinado =
         "Este PDF tem senha e já está assinado. Ele abre só para leitura, para não invalidar a assinatura.";
 
+    /// Lê `path`, desembrulhando PDF em Base64. Falha de disco sobe como está.
+    public static byte[] Ler(string path)
+    {
+        byte[] bytes = File.ReadAllBytes(path);
+        return PdfEnvelope.TryUnwrap(bytes, out var desembrulhado) ? desembrulhado : bytes;
+    }
+
     /// Bytes do PDF se `path` for um PDF que exige senha para abrir; senão `null` (o chamador mantém o erro original).
     public static byte[]? LerSePedeSenha(string path)
     {
         try
         {
-            byte[] bytes = File.ReadAllBytes(path);
-            if (PdfEnvelope.TryUnwrap(bytes, out var desembrulhado)) bytes = desembrulhado;
+            byte[] bytes = Ler(path);
             return SenhaDePdf.ExigeSenha(bytes) ? bytes : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }

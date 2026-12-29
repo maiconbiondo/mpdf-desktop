@@ -45,7 +45,8 @@ public static class SenhaDePdf
         ArgumentNullException.ThrowIfNull(senha);
         try { return DestravarCom(pdf, senha); }
         catch (BadPasswordException) { return null; }
-        catch (ITextException ex) { throw new PdfEditingException("Não foi possível abrir o PDF protegido por senha.", ex); }
+        // PDF cifrado e corrompido faz o iText lançar de tudo (FormatException, NullReference...), não só ITextException.
+        catch (Exception ex) when (ex is not OutOfMemoryException) { throw new PdfEditingException("Não foi possível abrir o PDF protegido por senha.", ex); }
     }
 
     /// PDF até a revisão 4 usa Latin-1 (PDFDocEncoding); AES-256 usa UTF-8. Só difere em senha com acento.
@@ -144,7 +145,7 @@ public sealed class PdfDestravado
         PodeEditar = podeEditar;
         // Autor bloqueou a edição e a senha dada é só a de abertura: em memória vira um PDF "só com restrições" (abre
         // sem senha, mesmas permissões) — o app já o trata: lê, busca, imprime, e o motor recusa editar.
-        Bytes = podeEditar ? semSenha : Cifrar(semSenha, null, _aleatoria);
+        Bytes = podeEditar ? semSenha : Cifrar(semSenha, null, _aleatoria, _permissoes, _modo);
     }
 
     /// O arquivo como estava no disco, com a senha.
@@ -165,12 +166,33 @@ public sealed class PdfDestravado
     /// permissões. RC4 vira AES-128; AES-256 continua AES-256 (em PDF 1.x o iText grava a revisão 5, a do Acrobat 9).
     /// O resultado é reaberto com a senha antes de ser devolvido: nunca se grava por cima do original um arquivo que o
     /// próprio app não consegue abrir.
-    public byte[] Proteger(byte[] pdf)
+    public byte[] Proteger(byte[] pdf) => Proteger(pdf, _senhaDePermissoes ?? _aleatoria, _permissoes, _modo);
+
+    /// Repõe a proteção em `pdf` feito DESTE e de `outros` PDFs com senha (Juntar): a senha é a deste; valem também as
+    /// restrições dos outros autores e a criptografia mais forte entre eles.
+    public byte[] ProtegerJunto(byte[] pdf, IEnumerable<PdfDestravado> outros)
+    {
+        const int todas = EncryptionConstants.ALLOW_PRINTING | EncryptionConstants.ALLOW_MODIFY_CONTENTS
+            | EncryptionConstants.ALLOW_COPY | EncryptionConstants.ALLOW_MODIFY_ANNOTATIONS | EncryptionConstants.ALLOW_FILL_IN
+            | EncryptionConstants.ALLOW_SCREENREADERS | EncryptionConstants.ALLOW_ASSEMBLY;
+        var lista = outros.ToList();
+        int modo = lista.Aggregate(_modo, (m, o) => Math.Max(m, o._modo));
+        // Quem deu a senha de permissões de um arquivo pode tudo nele: só restringem os abertos com a de abertura.
+        var restritos = lista.Where(o => o.SenhaDePermissoesDesconhecida && (o._permissoes & todas) != todas).ToList();
+        if (restritos.Count == 0) return Proteger(pdf, _senhaDePermissoes ?? _aleatoria, _permissoes, modo);
+
+        // Senha única (abertura = permissões) dá acesso total e anularia as restrições: a de permissões vira aleatória.
+        bool digitadaAbre = _senhaDeAbertura is not null && _senhaDeAbertura.AsSpan().SequenceEqual(SenhaUsada);
+        int permissoes = restritos.Aggregate(digitadaAbre && _senhaDePermissoes is not null ? -1 : _permissoes, (p, o) => p & o._permissoes);
+        return Proteger(pdf, digitadaAbre ? _aleatoria : _senhaDePermissoes ?? _aleatoria, permissoes, modo);
+    }
+
+    private byte[] Proteger(byte[] pdf, byte[] senhaDePermissoes, int permissoes, int modo)
     {
         ArgumentNullException.ThrowIfNull(pdf);
         try
         {
-            byte[] protegido = Cifrar(pdf, _senhaDeAbertura ?? SenhaUsada, _senhaDePermissoes ?? _aleatoria);
+            byte[] protegido = Cifrar(pdf, _senhaDeAbertura ?? SenhaUsada, senhaDePermissoes, permissoes, modo);
             using var confere = new PdfDocument(new PdfReader(new MemoryStream(protegido), new ReaderProperties().SetPassword(SenhaUsada)));
             if (confere.GetNumberOfPages() == 0) throw new PdfEditingException("Não foi possível repor a senha do PDF.");
             return protegido;
@@ -179,12 +201,12 @@ public sealed class PdfDestravado
         catch (ITextException ex) { throw new PdfEditingException("Não foi possível repor a senha do PDF.", ex); }
     }
 
-    private byte[] Cifrar(byte[] pdf, byte[]? abertura, byte[] permissoesSenha)
+    private static byte[] Cifrar(byte[] pdf, byte[]? abertura, byte[] permissoesSenha, int permissoes, int modoOriginal)
     {
-        int modo = _modo >= EncryptionConstants.ENCRYPTION_AES_256
+        int modo = modoOriginal >= EncryptionConstants.ENCRYPTION_AES_256
             ? EncryptionConstants.ENCRYPTION_AES_256 : EncryptionConstants.ENCRYPTION_AES_128;
         using var saida = new MemoryStream();
-        var props = new WriterProperties().SetStandardEncryption(abertura, permissoesSenha, _permissoes, modo,
+        var props = new WriterProperties().SetStandardEncryption(abertura, permissoesSenha, permissoes, modo,
             macProperties: null); // em PDF 2.0 o iText acrescenta um MAC que ele mesmo não consegue reler depois
         using (var doc = new PdfDocument(new PdfReader(new MemoryStream(pdf)), new PdfWriter(saida, props))) { }
         return saida.ToArray();
